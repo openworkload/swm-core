@@ -2,9 +2,9 @@
 
 %% SSH key callback: user auth from CA-issued node key under secure/node,
 %% verified against secure/cluster/cert.pem. Host keys stay in secure/host
-%% (delegated to ssh_file). Client host-key checks pin against
-%% secure/host/ssh_host_*.pub (shared via worker archive) and
-%% secure/host/known_hosts (OpenSSH / provisioning TOFU).
+%% (delegated to ssh_file). Each node generates its own host keys.
+%% Client host-key checks accept this node's own ssh_host_*.pub, a
+%% known_hosts entry, or the first unseen host key (then record it).
 
 -behaviour(ssh_server_key_api).
 -behaviour(ssh_client_key_api).
@@ -42,8 +42,8 @@ client_options(Spool, Username) ->
     HostDir = host_dir(Spool),
     [{user, Username},
      {auth_methods, "publickey"},
-     %% Fail closed: only pinned secure/host keys or known_hosts entries.
-     {silently_accept_hosts, false},
+     %% Accept this node's host pubs, known_hosts, or first contact (TOFU).
+     {silently_accept_hosts, true},
      {user_interaction, false},
      {user_dir, HostDir},
      {key_cb, {?MODULE, [{spool, normalize_spool(Spool)}]}}].

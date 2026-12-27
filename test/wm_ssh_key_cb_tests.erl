@@ -26,10 +26,10 @@ pinned_host_key_matches_generated_pub_test() ->
     end,
     ok.
 
--spec client_options_disable_silent_accept_test() -> ok.
-client_options_disable_silent_accept_test() ->
+-spec client_options_enable_tofu_test() -> ok.
+client_options_enable_tofu_test() ->
     Opts = wm_ssh_key_cb:client_options("/tmp/swm-spool-test", "swm"),
-    ?assertEqual(false, proplists:get_value(silently_accept_hosts, Opts)),
+    ?assertEqual(true, proplists:get_value(silently_accept_hosts, Opts)),
     ?assertEqual("/tmp/swm-spool-test/secure/host", proplists:get_value(user_dir, Opts)),
     ok.
 

@@ -43,7 +43,7 @@ import sys
 import tarfile
 import time
 import uuid
-from subprocess import PIPE, Popen
+from subprocess import PIPE, Popen, check_call
 
 PRODUCT = "swm"
 SERVICES_DIR = "/lib/systemd/system"
@@ -56,6 +56,7 @@ WORKER_ARCHIVE_DENY_SUBSTRINGS = (
     "secure/grid/private/",
     "secure/node/key.pem",
 )
+WORKER_HOST_KEY_PREFIX = "secure/host/ssh_host_"
 SWM_VERSION_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -443,6 +444,29 @@ def run_create_cert(args: list[str], opts: dict[str, str]) -> None:
         run(script, args, envs, user=opts["SWM_ADMIN_USER"])
     else:
         run(script, args, envs)
+
+
+def ensure_host_keys(opts: dict[str, str]) -> None:
+    """Create per-node SSH host keys when they are missing.
+
+    Job VMs no longer receive a shared host-key set in the worker archive.
+    """
+    spool = opts.get("SWM_SPOOL", "/opt/swm/spool")
+    secure_dir = os.path.join(spool, "secure")
+    host_dir = os.path.join(secure_dir, "host")
+    os.makedirs(host_dir, mode=0o700, exist_ok=True)
+    if os.path.isdir(secure_dir):
+        os.chmod(secure_dir, 0o700)
+    os.chmod(host_dir, 0o700)
+    for alg in ("rsa", "ecdsa", "ed25519"):
+        key_path = os.path.join(host_dir, f"ssh_host_{alg}_key")
+        if not os.path.isfile(key_path):
+            LOG.info("Generate SSH host key %s", key_path)
+            check_call(["ssh-keygen", "-t", alg, "-N", "", "-f", key_path, "-q"])
+        os.chmod(key_path, 0o600)
+        pub_path = key_path + ".pub"
+        if os.path.isfile(pub_path):
+            os.chmod(pub_path, 0o644)
 
 
 def generate_certificates(opts: dict[str, str]) -> None:
@@ -858,22 +882,28 @@ def stage_worker_cluster_public(cluster_src: str, cluster_dst: str) -> None:
 
 
 def stage_worker_secure(spool_dir: str, stage_secure: str) -> None:
-    """Stage secure material for the worker archive (public CA + host keys).
+    """Stage secure material for the worker archive (public CA only).
 
     The control-plane node private key is not copied. Each job VM receives its
     own node certificate from the control plane after the archive is unpacked.
+    SSH host keys are generated on each VM at first boot.
     """
     cluster_src = os.path.join(spool_dir, "secure", "cluster")
-    host_src = os.path.join(spool_dir, "secure", "host")
-    for key_dir in (cluster_src, host_src):
-        if not os.path.isdir(key_dir):
-            LOG.error(f"No such key directory: {key_dir}")
-            sys.exit(1)
+    if not os.path.isdir(cluster_src):
+        LOG.error(f"No such key directory: {cluster_src}")
+        sys.exit(1)
     make_dirs(stage_secure)
     stage_worker_cluster_public(cluster_src, os.path.join(stage_secure, "cluster"))
     make_dirs(os.path.join(stage_secure, "node"))
     make_dirs(os.path.join(stage_secure, "peers"))
-    copy_and_overwrite(host_src, os.path.join(stage_secure, "host"))
+    make_dirs(os.path.join(stage_secure, "host"))
+
+
+def _is_host_private_member(normalized: str) -> bool:
+    if WORKER_HOST_KEY_PREFIX not in normalized:
+        return False
+    base = os.path.basename(normalized)
+    return base.startswith("ssh_host_") and not base.endswith(".pub")
 
 
 def worker_archive_denied_members(member_names: list[str]) -> list[str]:
@@ -881,6 +911,9 @@ def worker_archive_denied_members(member_names: list[str]) -> list[str]:
     denied: list[str] = []
     for name in member_names:
         normalized = name.replace("\\", "/")
+        if _is_host_private_member(normalized):
+            denied.append(name)
+            continue
         for bad in WORKER_ARCHIVE_DENY_SUBSTRINGS:
             if bad in normalized:
                 denied.append(name)
@@ -888,14 +921,49 @@ def worker_archive_denied_members(member_names: list[str]) -> list[str]:
     return denied
 
 
+def _secure_path(name: str) -> bool:
+    parts = name.replace("\\", "/").split("/")
+    return "secure" in parts
+
+
+def _worker_tar_mode(tarinfo: tarfile.TarInfo) -> int:
+    if tarinfo.isdir():
+        return 0o700 if _secure_path(tarinfo.name) else 0o755
+    if tarinfo.issym() or tarinfo.islnk():
+        return 0o777
+    base = os.path.basename(tarinfo.name)
+    if base == "key.pem" or (base.startswith("ssh_host_") and not base.endswith(".pub")):
+        return 0o600
+    if tarinfo.mode & 0o111:
+        return 0o755
+    return 0o644
+
+
+def _normalize_worker_tarinfo(tarinfo: tarfile.TarInfo) -> tarfile.TarInfo:
+    tarinfo.uid = 0
+    tarinfo.gid = 0
+    tarinfo.uname = "root"
+    tarinfo.gname = "root"
+    tarinfo.mode = _worker_tar_mode(tarinfo)
+    return tarinfo
+
+
+def write_worker_archive(tmp_dir: str, archive_path: str, names: list[str]) -> None:
+    """Write swm-worker.tar.gz with root ownership and restrictive modes."""
+    with tarfile.open(archive_path, "w:gz") as tf:
+        for name in names:
+            abs_path = os.path.join(tmp_dir, name)
+            tf.add(abs_path, arcname=name, recursive=True, filter=_normalize_worker_tarinfo)
+
+
 def assert_worker_archive_safe(archive_path: str) -> None:
-    """Fail if the worker tarball contains cluster/grid CA private material."""
+    """Fail if the worker tarball contains cluster/grid CA or host private material."""
     with tarfile.open(archive_path, "r:gz") as tf:
         names = tf.getnames()
     denied = worker_archive_denied_members(names)
     if denied:
         LOG.error(
-            "Worker archive contains forbidden CA private material: %s",
+            "Worker archive contains forbidden private material: %s",
             ", ".join(denied),
         )
         sys.exit(1)
@@ -936,8 +1004,7 @@ def create_archive(opts: dict[str, str]) -> None:
 
     archive = f"{root_dir}/{PRODUCT}-worker.tar.gz"
     # Tar relative names from the stage dir: <version>/... and spool/secure/...
-    args = ["-C", tmp_dir, "-czf", archive, swm_version, "spool"]
-    run("tar", args, os.environ)
+    write_worker_archive(tmp_dir, archive, [swm_version, "spool"])
     assert_worker_archive_safe(archive)
     LOG.info(f"Final worker SWM archive: {archive}")
 
@@ -1061,6 +1128,7 @@ def main() -> None:
         ensure_dirs(opts)
         generate_configs(opts)
         generate_certificates(opts)
+        ensure_host_keys(opts)
         process = spawn_vnode(opts)
         wait_vnode(opts)
         load_db_configs(opts)

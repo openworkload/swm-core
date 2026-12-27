@@ -37,11 +37,15 @@ That archive must not contain the cluster (or grid) CA private key.
 | Included | Not included |
 |----------|--------------|
 | `secure/cluster/cert.pem`, `ca-chain-cert.pem` | `secure/cluster/private/`, CA ops files (`serial`, `index*`, `newcerts/`, …) |
-| empty `secure/node/` and `secure/peers/` directories | `secure/node/key.pem`, `secure/node/cert.pem` |
-| `secure/host/` SSH host keys | `secure/grid/`, `secure/users/` |
+| empty `secure/node/`, `secure/peers/`, and `secure/host/` directories | `secure/node/key.pem`, `secure/node/cert.pem` |
+| public cluster CA trust files | `secure/host/` SSH host keys, `secure/grid/`, `secure/users/` |
 
 Packaging fails if the tarball would contain `secure/cluster/private/`,
-`secure/grid/private/`, or `secure/node/key.pem`.
+`secure/grid/private/`, `secure/node/key.pem`, or SSH host private keys.
+The archive uses root ownership. Directories under `secure/` use mode 0700.
+Private keys use mode 0600.
+
+Each job VM generates its own SSH host keys at first boot.
 
 After the worker archive is unpacked, the control plane issues a node
 certificate for the job partition manager and uploads that certificate, its
@@ -220,9 +224,11 @@ Sky Port runs two OTP SSH daemons inside the BEAM process:
 SWM pubkey SSH clients do **not** silently accept hosts. `wm_ssh_key_cb`
 accepts a server host key only when it matches:
 
-1. A public key under `$SWM_SPOOL/secure/host/ssh_host_*.pub` (pinned; the
-   worker archive ships the same host keys to job VMs), or
-2. An entry in `$SWM_SPOOL/secure/host/known_hosts` (OpenSSH format).
+1. A public key under `$SWM_SPOOL/secure/host/ssh_host_*.pub` (this node's
+   own host keys), or
+2. An entry in `$SWM_SPOOL/secure/host/known_hosts` (OpenSSH format), or
+3. The first host key seen for that peer. The client then records the key
+   in `known_hosts`.
 
 Provisioning password SSH to cloud OpenSSH may still trust-on-first-use into
 the caller's `user_dir/known_hosts` (separate from the SWM pin).

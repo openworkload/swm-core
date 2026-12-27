@@ -67,5 +67,6 @@ Use this command when the development setup already exists:
 $ make worker
 ```
 
-The archive includes public cluster CA trust files and node/host material. It
-does not include the cluster CA private key (see [SECURITY.md](SECURITY.md)).
+The archive includes public cluster CA trust files. It does not include the
+cluster CA private key, a node private key, or SSH host private keys (see
+[SECURITY.md](SECURITY.md)).

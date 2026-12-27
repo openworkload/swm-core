@@ -111,7 +111,8 @@ get_remote() ->
                    {kind, openstack},
                    {server, gate_server_host()},
                    {port, 8444},
-                   {account_id, "accid123"}],
+                   {account_id, "accid123"},
+                   {runtime, #{swm_source => "ssh"}}],
                   wm_entity:new(remote)).
 
 %% ============================================================================
