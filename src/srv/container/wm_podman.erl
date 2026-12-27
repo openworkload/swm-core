@@ -348,7 +348,7 @@ image_inspect_ok(Image) ->
 generate_create_json(#job{request = Request} = Job, Porter, ContID) ->
     Image = get_container_image(Request),
     Cmd = [list_to_binary(wm_utils:unroll_symlink(Porter)), <<"-d">>],
-    Mounts = default_mounts(),
+    Mounts = job_mounts(Job, Porter),
     Term =
         #{<<"name">> => list_to_binary(ContID),
           <<"image">> => Image,
@@ -356,8 +356,8 @@ generate_create_json(#job{request = Request} = Job, Porter, ContID) ->
           <<"entrypoint">> => entrypoint_or_empty(),
           %% Keep stdin open until Porter input is written (attach alone is not enough).
           <<"stdin">> => true,
-          %% Host net: PMIx / multi-node wireup invariant (HOWTO/CONTAINERS.md).
-          <<"netns">> => #{<<"nsmode">> => <<"host">>},
+          %% Multi-node MPI needs host netns. Single-node jobs use a private netns.
+          <<"netns">> => #{<<"nsmode">> => job_netns_mode(Job)},
           <<"mounts">> => Mounts,
           <<"work_dir">> => <<"/tmp">>,
           <<"env">> => job_create_env(Job),
@@ -596,36 +596,195 @@ entrypoint_or_empty() ->
             Parts
     end.
 
-default_mounts() ->
-    Root = wm_utils:get_env("SWM_ROOT"),
-    RootBin = list_to_binary(Root),
-    Base =
-        [#{<<"destination">> => <<"/home">>,
-           <<"type">> => <<"bind">>,
-           <<"source">> => <<"/home">>,
-           <<"options">> => [<<"rbind">>, <<"rw">>]},
-         #{<<"destination">> => <<"/tmp">>,
-           <<"type">> => <<"bind">>,
-           <<"source">> => <<"/tmp">>,
-           <<"options">> => [<<"rbind">>, <<"rw">>]}]
-        ++ opt_mount_if_present()
-        ++ [#{<<"destination">> => RootBin,
-              <<"type">> => <<"bind">>,
-              <<"source">> => RootBin,
-              <<"options">> => [<<"rbind">>, <<"rw">>]}],
-    Base ++ wm_container_cfg:extra_binds().
-
--spec opt_mount_if_present() -> [map()].
-opt_mount_if_present() ->
-    case filelib:is_dir("/opt") of
+%% @doc Host netns for multi-node jobs; private netns otherwise.
+-spec job_netns_mode(#job{}) -> binary().
+job_netns_mode(Job) ->
+    case multi_node_job(Job) of
         true ->
-            [#{<<"destination">> => <<"/opt">>,
-               <<"type">> => <<"bind">>,
-               <<"source">> => <<"/opt">>,
-               <<"options">> => [<<"rbind">>, <<"rw">>]}];
+            <<"host">>;
+        false ->
+            <<"private">>
+    end.
+
+-spec multi_node_job(#job{}) -> boolean().
+multi_node_job(Job) ->
+    Allocated = length(wm_entity:get(nodes, Job)),
+    Requested = wm_utils:get_requested_nodes_number(Job),
+    Allocated > 1 orelse Requested > 1.
+
+%% Bind the owner home, job spool, and runtime paths. Hide cluster secrets.
+-spec job_mounts(#job{}, string()) -> [map()].
+job_mounts(Job, Porter) ->
+    HomeMounts = owner_home_mounts(Job),
+    Tmp = [bind_mount("/tmp", "/tmp", rw)],
+    Opt = opt_mount_ro_if_present(),
+    Spool = spool_dir(),
+    JobDir = job_spool_dir(Job, Spool),
+    JobMounts = job_dir_mount(JobDir),
+    Mask = secure_mask_mounts(Spool, HomeMounts ++ Tmp ++ Opt ++ JobMounts),
+    Runtime = runtime_path_mounts([Porter, wm_container_cfg:finalize_script()],
+                                  HomeMounts ++ Tmp ++ Opt ++ JobMounts),
+    HomeMounts ++ Tmp ++ Opt ++ Mask ++ JobMounts ++ Runtime ++ wm_container_cfg:extra_binds().
+
+-spec owner_home_mounts(#job{}) -> [map()].
+owner_home_mounts(Job) ->
+    case job_owner_home(Job) of
+        {ok, Home} ->
+            [bind_mount(Home, Home, rw)];
+        error ->
+            workdir_mounts(Job)
+    end.
+
+-spec job_owner_home(#job{}) -> {ok, string()} | error.
+job_owner_home(Job) ->
+    case whereis(wm_conf) of
+        undefined ->
+            error;
+        _Pid ->
+            try wm_utils:get_job_user(Job) of
+                {ok, User} ->
+                    case wm_posix_utils:get_user_home(wm_entity:get(name, User)) of
+                        {ok, Home} ->
+                            {ok, Home};
+                        {error, _} ->
+                            error
+                    end;
+                {error, _} ->
+                    error
+            catch
+                _:_ ->
+                    error
+            end
+    end.
+
+-spec workdir_mounts(#job{}) -> [map()].
+workdir_mounts(Job) ->
+    WorkDir = wm_entity:get(workdir, Job),
+    case is_list(WorkDir) andalso WorkDir =/= [] andalso filelib:is_dir(WorkDir) of
+        true ->
+            [bind_mount(WorkDir, WorkDir, rw)];
         false ->
             []
     end.
+
+-spec opt_mount_ro_if_present() -> [map()].
+opt_mount_ro_if_present() ->
+    case filelib:is_dir("/opt") of
+        true ->
+            [bind_mount("/opt", "/opt", ro)];
+        false ->
+            []
+    end.
+
+-spec spool_dir() -> string().
+spool_dir() ->
+    case os:getenv("SWM_SPOOL") of
+        Spool when is_list(Spool), Spool =/= "" ->
+            string:trim(Spool, trailing, "/");
+        _ ->
+            case os:getenv("SWM_ROOT") of
+                Root when is_list(Root), Root =/= "" ->
+                    filename:join(string:trim(Root, trailing, "/"), "spool");
+                _ ->
+                    ""
+            end
+    end.
+
+-spec job_spool_dir(#job{}, string()) -> string().
+job_spool_dir(_Job, []) ->
+    [];
+job_spool_dir(Job, Spool) ->
+    JobId = wm_entity:get(id, Job),
+    case is_list(JobId) andalso JobId =/= [] of
+        true ->
+            filename:join([Spool, "job", JobId]);
+        false ->
+            []
+    end.
+
+-spec job_dir_mount(string()) -> [map()].
+job_dir_mount([]) ->
+    [];
+job_dir_mount(JobDir) ->
+    _ = filelib:ensure_dir(filename:join(JobDir, "x")),
+    case filelib:is_dir(JobDir) of
+        true ->
+            [bind_mount(JobDir, JobDir, rw)];
+        false ->
+            []
+    end.
+
+%% Overlay an empty directory on spool/secure so keys stay hidden.
+-spec secure_mask_mounts(string(), [map()]) -> [map()].
+secure_mask_mounts([], _Existing) ->
+    [];
+secure_mask_mounts(Spool, Existing) ->
+    Secure = filename:join(Spool, "secure"),
+    case filelib:is_dir(Secure) andalso path_covered(Secure, Existing) of
+        false ->
+            [];
+        true ->
+            Mask = filename:join(Spool, "container-secure-mask"),
+            ok = ensure_empty_dir(Mask),
+            [bind_mount(Mask, Secure, ro)]
+    end.
+
+-spec ensure_empty_dir(string()) -> ok.
+ensure_empty_dir(Dir) ->
+    _ = filelib:ensure_dir(filename:join(Dir, "x")),
+    case file:make_dir(Dir) of
+        ok ->
+            ok;
+        {error, eexist} ->
+            ok;
+        {error, _} ->
+            ok
+    end.
+
+-spec runtime_path_mounts([string()], [map()]) -> [map()].
+runtime_path_mounts(Paths, Existing) ->
+    lists:foldl(fun(Path, Acc) -> Acc ++ runtime_path_mount(Path, Existing ++ Acc) end, [], Paths).
+
+-spec runtime_path_mount(string(), [map()]) -> [map()].
+runtime_path_mount(Path, Existing) when is_list(Path), Path =/= [] ->
+    Abs = filename:absname(Path),
+    Dir =
+        case filelib:is_dir(Abs) of
+            true ->
+                Abs;
+            false ->
+                filename:dirname(Abs)
+        end,
+    case filelib:is_dir(Dir) andalso not path_covered(Dir, Existing) of
+        true ->
+            [bind_mount(Dir, Dir, ro)];
+        false ->
+            []
+    end;
+runtime_path_mount(_, _) ->
+    [].
+
+-spec path_covered(string(), [map()]) -> boolean().
+path_covered(Path, Mounts) ->
+    lists:any(fun(M) ->
+                 Dest = binary_to_list(maps:get(<<"destination">>, M)),
+                 Path =:= Dest orelse lists:prefix(Dest ++ "/", Path)
+              end,
+              Mounts).
+
+-spec bind_mount(string(), string(), rw | ro) -> map().
+bind_mount(Src, Dst, Mode) ->
+    Opts =
+        case Mode of
+            ro ->
+                [<<"rbind">>, <<"ro">>];
+            rw ->
+                [<<"rbind">>, <<"rw">>]
+        end,
+    #{<<"destination">> => list_to_binary(Dst),
+      <<"type">> => <<"bind">>,
+      <<"source">> => list_to_binary(Src),
+      <<"options">> => Opts}.
 
 generate_exec_create_json(Job) ->
     Cmd = get_finalize_cmd(Job),

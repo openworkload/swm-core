@@ -31,9 +31,11 @@ crun, or any OCI runtime.
 
 1. **Create and start** the container:
    - Main command in the container: `swm-porter`
-   - Host networking (needed for multi-node MPI / future PMIx-style wireup)
-   - Explicit bind mounts (`/home`, `/tmp`, `/opt`, `$SWM_ROOT`, workdir). Add
-     extras with `SWM_CONTAINER_EXTRA_BINDS`.
+   - Private network namespace for single-node jobs. Multi-node jobs keep host
+     networking so MPI ranks can accept connections.
+   - Bind mounts: the job owner home, `/tmp`, `/opt` read-only when `/opt`
+     exists, and `$SWM_SPOOL/job/<job-id>`. An empty directory covers
+     `$SWM_SPOOL/secure`. Add extras with `SWM_CONTAINER_EXTRA_BINDS`.
 2. **Finalize** (short exec of `swm-container-finalize.sh`): make sure
    `/etc/passwd` and `/etc/group` contain the job user (Porter needs
    `getpwnam`), fix workdir ownership, ensure the job log directory exists,
@@ -132,9 +134,9 @@ or `/var/run/cdi`.
 ## InfiniBand / RDMA
 
 When the compute host supports IB/RDMA, Sky Port attaches it to job containers
-automatically (no `#SWM` flag). Host networking and the `/opt` bind (when
-`/opt` exists on the host) are already used. Job scripts must set `PATH` /
-`LD_LIBRARY_PATH` for HPC-X or Open MPI under `/opt` themselves.
+automatically (no `#SWM` flag). Multi-node jobs use host networking. The
+`/opt` bind is read-only when `/opt` exists on the host. Job scripts must set
+`PATH` / `LD_LIBRARY_PATH` for HPC-X or Open MPI under `/opt` themselves.
 
 Auto-attach when either:
 

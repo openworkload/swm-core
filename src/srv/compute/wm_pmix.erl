@@ -525,7 +525,86 @@ pmix_port_env(JobId) ->
             Name ->
                 [{"SWM_JOB_USER", Name}]
         end,
-    [{"SWM_JOB_ID", JobId} | JobUser ++ Psec ++ PmixPrefix ++ Ld].
+    %% Private-netns job containers cannot reach 127.0.0.1 on the host.
+    %% Bind PMIx on a host address those containers can reach.
+    Bind = pmix_bind_env(),
+    [{"SWM_JOB_ID", JobId} | JobUser ++ Psec ++ Bind ++ PmixPrefix ++ Ld].
+
+%% @doc MCA env that binds the PMIx server off host loopback when possible.
+-spec pmix_bind_env() -> [{string(), string()}].
+pmix_bind_env() ->
+    case pmix_bind_iface() of
+        {ok, Iface} ->
+            [{"PMIX_MCA_ptl_base_if_include", Iface}];
+        error ->
+            []
+    end.
+
+-spec pmix_bind_iface() -> {ok, string()} | error.
+pmix_bind_iface() ->
+    case inet:getifaddrs() of
+        {ok, Ifs} ->
+            pick_pmix_iface(Ifs, undefined, undefined);
+        {error, _} ->
+            error
+    end.
+
+-spec pick_pmix_iface([{string(), list()}],
+                      {string(), string()} | undefined,
+                      {string(), string()} | undefined) ->
+                         {ok, string()} | error.
+pick_pmix_iface([], {Iface, _IP}, _Public) ->
+    {ok, Iface};
+pick_pmix_iface([], undefined, {Iface, _IP}) ->
+    {ok, Iface};
+pick_pmix_iface([], undefined, undefined) ->
+    error;
+pick_pmix_iface([{Name, Opts} | Rest], Private, Public) ->
+    case iface_ipv4(Opts) of
+        {ok, IP} ->
+            case is_loopback_ipv4(IP) of
+                true ->
+                    pick_pmix_iface(Rest, Private, Public);
+                false ->
+                    case is_private_ipv4(IP) of
+                        true when Private =:= undefined ->
+                            pick_pmix_iface(Rest, {Name, IP}, Public);
+                        true ->
+                            pick_pmix_iface(Rest, Private, Public);
+                        false when Public =:= undefined ->
+                            pick_pmix_iface(Rest, Private, {Name, IP});
+                        false ->
+                            pick_pmix_iface(Rest, Private, Public)
+                    end
+            end;
+        error ->
+            pick_pmix_iface(Rest, Private, Public)
+    end.
+
+-spec iface_ipv4(list()) -> {ok, {integer(), integer(), integer(), integer()}} | error.
+iface_ipv4(Opts) ->
+    case proplists:get_value(addr, Opts) of
+        {A, B, C, D} ->
+            {ok, {A, B, C, D}};
+        _ ->
+            error
+    end.
+
+-spec is_loopback_ipv4({integer(), integer(), integer(), integer()}) -> boolean().
+is_loopback_ipv4({127, _, _, _}) ->
+    true;
+is_loopback_ipv4(_) ->
+    false.
+
+-spec is_private_ipv4({integer(), integer(), integer(), integer()}) -> boolean().
+is_private_ipv4({10, _, _, _}) ->
+    true;
+is_private_ipv4({192, 168, _, _}) ->
+    true;
+is_private_ipv4({172, B, _, _}) when B >= 16, B =< 31 ->
+    true;
+is_private_ipv4(_) ->
+    false.
 
 -spec wait_pmix_ready(port(), non_neg_integer()) -> {ok, string(), [{string(), string()}]} | {error, term()}.
 wait_pmix_ready(Port, Timeout) ->
