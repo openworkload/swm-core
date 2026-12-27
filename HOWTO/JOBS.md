@@ -161,6 +161,11 @@ Set input files to transfer to the job.
 #SWM input-files <file1> <file2> ...
 ```
 
+Each path must stay under the submitter home directory.
+A leading `~/` expands to that home.
+The submitter must be able to read the file.
+Absolute paths outside the home directory are rejected.
+
 #### output-files
 
 Set output files to transfer back after the job completes.

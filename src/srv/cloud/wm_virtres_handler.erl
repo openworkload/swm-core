@@ -225,22 +225,20 @@ start_job_data_uploading(PartMgrNodeID, JobId, SshUserDir) ->
     % TODO upload files to their own dirs, not in workdir, unless the full path is unset
     wm_file_transfer:upload(self(), ToAddr, Priority, Files, WorkDir, transfer_opts(Job, SshUserDir)).
 
-%% Ensure every #SWM input-files / stdin path exists on SkyPort before upload
-%% (and before cloud resources are created when called from activate).
+%% Ensure every #SWM input-files / stdin path is under the owner home,
+%% readable by that owner, and present before upload.
 -spec validate_job_input_files(job_id()) -> ok | {error, string()}.
 validate_job_input_files(JobId) ->
     {ok, Job} = wm_conf:select(job, {id, JobId}),
-    StdInFile = wm_entity:get(job_stdin, Job),
-    InputFiles = wm_entity:get(input_files, Job),
-    Files = lists:filter(fun(X) -> X =/= [] end, [StdInFile | InputFiles]),
-    Missing = [F || F <- Files, not filelib:is_regular(F)],
-    case Missing of
-        [] ->
+    case wm_input_files:confine_job(Job) of
+        {ok, Confined} ->
+            %% Persist canonical paths so the later upload opens the jailed file.
+            _ = wm_conf:update(Confined),
             ok;
-        [First | _] ->
+        {error, Reason} ->
             {error,
              lists:flatten(
-                 io_lib:format("Input file not found: ~s", [First]))}
+                 io_lib:format("Input file rejected: ~p", [Reason]))}
     end.
 
 -spec start_job_data_downloading(node_id(), job_id(), string()) -> {ok, reference(), [string()]} | {error, string()}.

@@ -1,6 +1,6 @@
 -module(wm_posix_utils).
 
--export([get_system_uid_gid/1, get_current_user/0, get_user_home/1, errno/1, validate_username/1]).
+-export([get_system_uid_gid/1, supplementary_gids/1, get_current_user/0, get_user_home/1, errno/1, validate_username/1]).
 
 -define(ERRNO,
         #{eacces => "Permission denied (POSIX.1-2001).",
@@ -104,6 +104,29 @@ get_system_uid_gid(Username) when is_list(Username) ->
             end
     end;
 get_system_uid_gid(_) ->
+    {error, not_found}.
+
+%% @doc Supplementary group IDs for Username, including the primary group.
+-spec supplementary_gids(string()) -> {ok, [integer()]} | {error, not_found}.
+supplementary_gids(Username) when is_list(Username) ->
+    case validate_username(Username) of
+        {error, bad_username} ->
+            {error, not_found};
+        ok ->
+            case run_argv("id", ["-G", Username]) of
+                {ok, Out, 0} ->
+                    Tokens = string:tokens(string:trim(Out), " \n"),
+                    try
+                        {ok, [list_to_integer(T) || T <- Tokens, T =/= ""]}
+                    catch
+                        error:badarg ->
+                            {error, not_found}
+                    end;
+                _ ->
+                    {error, not_found}
+            end
+    end;
+supplementary_gids(_) ->
     {error, not_found}.
 
 %% @doc Get current username (fixed argv; no user-controlled input).

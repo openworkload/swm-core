@@ -159,8 +159,8 @@ parse_line(Ws, Job) when hd(Ws) == "checkpoint-interval", length(Ws) > 1 ->
     end;
 parse_line(Ws, Job) when hd(Ws) == "input-files" ->
     Old = wm_entity:get(input_files, Job),
-    Expanded = [expand_user_path(F) || F <- tl(Ws)],
-    wm_entity:set({input_files, Old ++ Expanded}, Job);
+    %% Keep the submitted path. Submit confines it to the owner home.
+    wm_entity:set({input_files, Old ++ tl(Ws)}, Job);
 parse_line(Ws, Job) when hd(Ws) == "output-files" ->
     Old = wm_entity:get(output_files, Job),
     wm_entity:set({output_files, Old ++ tl(Ws)}, Job);
@@ -174,27 +174,6 @@ parse_line(Ws, Job) ->
         end,
     ?LOG_DEBUG("Unknown jobscript statement: ~p (~p)", [Stmt, wm_entity:get(id, Job)]),
     Job.
-
-%% Expand leading ~/ to $HOME so examples can use `#SWM input-files ~/mpi_hello`.
--spec expand_user_path(string()) -> string().
-expand_user_path([$/ | _] = Path) ->
-    Path;
-expand_user_path([$~, $/ | Rest]) ->
-    case os:getenv("HOME") of
-        false ->
-            [$~, $/ | Rest];
-        Home ->
-            filename:join(Home, Rest)
-    end;
-expand_user_path([$~]) ->
-    case os:getenv("HOME") of
-        false ->
-            "~";
-        Home ->
-            Home
-    end;
-expand_user_path(Path) ->
-    filename:absname(Path).
 
 %% Resolve account name to UUID. On unknown name, return the name string so
 %% submit-time membership check can reject without charging a default account.

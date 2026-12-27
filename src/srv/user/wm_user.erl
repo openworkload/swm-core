@@ -185,27 +185,33 @@ handle_request(submit, Args, #mstate{spool = Spool}) ->
                     ?LOG_ERROR("Job submit rejected: invalid workdir (~p)", [Reason]),
                     {string, io_lib:format("Invalid workdir: ~p", [Reason])};
                 ok ->
-                    case assert_submission_address(Job4, IpStr) of
-                        {error, invalid_submission_address} ->
-                            ?LOG_ERROR("Job submit rejected: invalid submission-address (~p)",
-                                       [wm_resource_utils:get_submission_address(
-                                            wm_entity:get(request, Job4))]),
-                            {string, "Invalid submission-address"};
-                        ok ->
-                            case assert_account_member(Job4, User) of
-                                {error, not_found} ->
-                                    ?LOG_ERROR("Job submit rejected: unknown account (~p)",
-                                               [wm_entity:get(account_id, Job4)]),
-                                    {string, "Unknown account"};
-                                {error, forbidden} ->
-                                    ?LOG_ERROR("Job submit rejected: not a member of account (~p)",
-                                               [wm_entity:get(account_id, Job4)]),
-                                    {string, "Not a member of the requested account"};
-                                {ok, Job4b} ->
-                                    Job5 = ensure_request_is_full(Job4b),
-                                    1 = wm_conf:update(Job5),
-                                    wm_scheduler:force_schedule(),
-                                    {string, JobId}
+                    case assert_job_input_files(Job4, User) of
+                        {error, Reason} ->
+                            ?LOG_ERROR("Job submit rejected: invalid input-files (~p)", [Reason]),
+                            {string, io_lib:format("Invalid input-files: ~p", [Reason])};
+                        {ok, Job4a} ->
+                            case assert_submission_address(Job4a, IpStr) of
+                                {error, invalid_submission_address} ->
+                                    ?LOG_ERROR("Job submit rejected: invalid submission-address (~p)",
+                                               [wm_resource_utils:get_submission_address(
+                                                    wm_entity:get(request, Job4a))]),
+                                    {string, "Invalid submission-address"};
+                                ok ->
+                                    case assert_account_member(Job4a, User) of
+                                        {error, not_found} ->
+                                            ?LOG_ERROR("Job submit rejected: unknown account (~p)",
+                                                       [wm_entity:get(account_id, Job4a)]),
+                                            {string, "Unknown account"};
+                                        {error, forbidden} ->
+                                            ?LOG_ERROR("Job submit rejected: not a member of account (~p)",
+                                                       [wm_entity:get(account_id, Job4a)]),
+                                            {string, "Not a member of the requested account"};
+                                        {ok, Job4b} ->
+                                            Job5 = ensure_request_is_full(Job4b),
+                                            1 = wm_conf:update(Job5),
+                                            wm_scheduler:force_schedule(),
+                                            {string, JobId}
+                                    end
                             end
                     end
             end
@@ -623,6 +629,36 @@ assert_submission_address(Job, PeerIpStr) ->
             ok;
         false ->
             {error, invalid_submission_address}
+    end.
+
+%% @doc Input files must stay under the owner home and be readable by that user.
+-spec assert_job_input_files(#job{}, #user{}) -> {ok, #job{}} | {error, term()}.
+assert_job_input_files(Job, User) ->
+    Username = wm_entity:get(name, User),
+    InputFiles = wm_entity:get(input_files, Job),
+    StdIn = wm_entity:get(job_stdin, Job),
+    case wm_input_files:confine_for_user(InputFiles, Username) of
+        {ok, ConfinedInputs} ->
+            case confine_optional_stdin(StdIn, Username) of
+                {ok, ConfinedStdIn} ->
+                    Job1 = wm_entity:set({input_files, ConfinedInputs}, Job),
+                    {ok, wm_entity:set({job_stdin, ConfinedStdIn}, Job1)};
+                {error, Reason} ->
+                    {error, Reason}
+            end;
+        {error, Reason} ->
+            {error, Reason}
+    end.
+
+-spec confine_optional_stdin(string(), string()) -> {ok, string()} | {error, term()}.
+confine_optional_stdin([], _Username) ->
+    {ok, []};
+confine_optional_stdin(Path, Username) ->
+    case wm_input_files:confine_for_user([Path], Username) of
+        {ok, [Confined]} ->
+            {ok, Confined};
+        {error, Reason} ->
+            {error, Reason}
     end.
 
 %% @doc Workdir must be shell-safe and under the owner's home (SFTP allowlist).
