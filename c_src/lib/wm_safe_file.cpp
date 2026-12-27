@@ -7,6 +7,7 @@
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 
 namespace swm {
 
@@ -112,6 +113,101 @@ std::string safe_write_exclusive(
     return "";
   }
   return path;
+}
+
+namespace {
+
+bool maybe_chown_fd(int fd, uid_t uid, gid_t gid) {
+  // Match porter ensure_owned_dir: skip root->other chown (rootless Podman).
+  if (geteuid() != 0 || uid == 0) {
+    if (fchown(fd, uid, gid) != 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool split_abs_path(const std::string &path, std::vector<std::string> *parts) {
+  if (parts == nullptr || path.empty() || path[0] != '/') {
+    return false;
+  }
+  parts->clear();
+  size_t i = 1;
+  while (i <= path.size()) {
+    const size_t slash = path.find('/', i);
+    const std::string part = path.substr(i, slash == std::string::npos ? std::string::npos : slash - i);
+    if (part.empty()) {
+      if (slash == std::string::npos) {
+        break;
+      }
+      return false;
+    }
+    if (part == "." || part == "..") {
+      return false;
+    }
+    parts->push_back(part);
+    if (slash == std::string::npos) {
+      break;
+    }
+    i = slash + 1;
+  }
+  return !parts->empty();
+}
+
+}  // namespace
+
+int safe_open_log_append(const std::string &path, uid_t uid, gid_t gid, mode_t mode) {
+  std::vector<std::string> parts;
+  if (!split_abs_path(path, &parts)) {
+    errno = EINVAL;
+    return -1;
+  }
+
+  int dirfd = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (dirfd < 0) {
+    return -1;
+  }
+
+  for (size_t i = 0; i + 1 < parts.size(); ++i) {
+    int next = openat(dirfd, parts[i].c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (next < 0 && errno == ENOENT) {
+      if (mkdirat(dirfd, parts[i].c_str(), 0755) != 0 && errno != EEXIST) {
+        close(dirfd);
+        return -1;
+      }
+      next = openat(dirfd, parts[i].c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    }
+    if (next < 0) {
+      close(dirfd);
+      return -1;
+    }
+    close(dirfd);
+    dirfd = next;
+  }
+
+  // Do not chown "/" when the log path has a single component.
+  if (parts.size() > 1 && !maybe_chown_fd(dirfd, uid, gid)) {
+    close(dirfd);
+    return -1;
+  }
+
+  const int fd = openat(dirfd, parts.back().c_str(), O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, mode);
+  close(dirfd);
+  if (fd < 0) {
+    return -1;
+  }
+
+  struct stat st {};
+  if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+    close(fd);
+    errno = EINVAL;
+    return -1;
+  }
+  if (!maybe_chown_fd(fd, uid, gid)) {
+    close(fd);
+    return -1;
+  }
+  return fd;
 }
 
 }  // namespace swm

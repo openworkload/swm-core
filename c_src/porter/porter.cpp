@@ -69,7 +69,7 @@ void set_workdir(passwd *pw, SwmJob &job) {
 }
 
 // Open job log for append; return FD (caller dup2s later). -1 if path empty.
-int open_job_log_fd(std::string path, const std::string &id, const char *which) {
+int open_job_log_fd(std::string path, const std::string &id, const char *which, const uid_t uid, const gid_t gid) {
   if (path.empty()) {
     return -1;
   }
@@ -91,7 +91,9 @@ int open_job_log_fd(std::string path, const std::string &id, const char *which) 
   }
   swm_logi("Job %s: %s", which, path.c_str());
   // Append so concurrent rank Porters on a shared NFS workdir keep all output.
-  const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
+  // Open with O_NOFOLLOW on every component so a symlink cannot redirect a
+  // root create/append onto another file.
+  const int fd = safe_open_log_append(path, uid, gid, 0644);
   if (fd < 0) {
     swm_loge("Can't open %s", path.c_str());
     perror(which);
@@ -107,12 +109,12 @@ struct JobLogFds {
 
 // Open logs while still container-root (rootless: host Podman user). Must run
 // before setuid -- the job user cannot create files in root-owned spool dirs.
-JobLogFds open_job_logs(const SwmJob &job) {
+JobLogFds open_job_logs(const SwmJob &job, const uid_t uid, const gid_t gid) {
   swm_logd("Open job logs");
   const auto id = job.get_id();
   JobLogFds fds;
-  fds.out_fd = open_job_log_fd(job.get_job_stdout(), id, "stdout");
-  fds.err_fd = open_job_log_fd(job.get_job_stderr(), id, "stderr");
+  fds.out_fd = open_job_log_fd(job.get_job_stdout(), id, "stdout", uid, gid);
+  fds.err_fd = open_job_log_fd(job.get_job_stderr(), id, "stderr", uid, gid);
   return fds;
 }
 
@@ -367,40 +369,10 @@ void ensure_owned_dir(const std::string &dir, const uid_t uid, const gid_t gid) 
     std::perror(msg.c_str());
     exit(EXIT_FAILURE);
   }
-  // Same rootless rule as ensure_log_file: skip root->other chown.
+  // Same rootless rule as safe_open_log_append: skip root->other chown.
   if (geteuid() != 0 || uid == 0) {
     if (chown(dir.c_str(), uid, gid) == -1) {
       const std::string msg = "Could not chown directory " + dir;
-      std::perror(msg.c_str());
-      exit(EXIT_FAILURE);
-    }
-  }
-}
-
-// Create stdout/stderr parent dir and files (under $SWM_SPOOL/job/<id>/).
-// Prefer creating them before setuid (see main). Do not chown to the job UID
-// when running as container root under rootless Podman without keep-id: that
-// maps to a subordinate host UID (e.g. 100999) and breaks host-side access.
-void ensure_log_file(const std::string &path, const uid_t uid, const gid_t gid) {
-  if (path.empty()) {
-    return;
-  }
-  const auto slash = path.find_last_of('/');
-  if (slash != std::string::npos && slash > 0) {
-    ensure_owned_dir(path.substr(0, slash), uid, gid);
-  }
-  const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
-  if (fd < 0) {
-    const std::string msg = "Could not create log file " + path;
-    std::perror(msg.c_str());
-    exit(EXIT_FILE_ERROR);
-  }
-  close(fd);
-  // Chown only when we already run as the job user (keep-id) or when root is
-  // dropping to the same euid (no-op). Skip root->other chown in rootless.
-  if (geteuid() != 0 || uid == 0) {
-    if (chown(path.c_str(), uid, gid) == -1) {
-      const std::string msg = "Could not chown log file " + path;
       std::perror(msg.c_str());
       exit(EXIT_FAILURE);
     }
@@ -412,8 +384,6 @@ void set_job_dir_ownership(const SwmJob &job, const uid_t uid, const gid_t gid) 
   if (!workdir.empty()) {
     ensure_owned_dir(workdir, uid, gid);
   }
-  ensure_log_file(job.get_job_stdout(), uid, gid);
-  ensure_log_file(job.get_job_stderr(), uid, gid);
 }
 
 int main(int argc, char *const argv[]) {
@@ -485,7 +455,7 @@ int main(int argc, char *const argv[]) {
     swm_logi("Temporary execution path: \"%s\"", path.c_str());
 
     set_job_dir_ownership(info.job, pw->pw_uid, pw->pw_gid);
-    const JobLogFds log_fds = open_job_logs(info.job);
+    const JobLogFds log_fds = open_job_logs(info.job, pw->pw_uid, pw->pw_gid);
     set_env(pw, info.job, ctrl_path);
     set_workdir(pw, info.job);
     set_uid_gid(username, pw->pw_uid, pw->pw_gid);

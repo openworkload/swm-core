@@ -190,27 +190,33 @@ handle_request(submit, Args, #mstate{spool = Spool}) ->
                             ?LOG_ERROR("Job submit rejected: invalid input-files (~p)", [Reason]),
                             {string, io_lib:format("Invalid input-files: ~p", [Reason])};
                         {ok, Job4a} ->
-                            case assert_submission_address(Job4a, IpStr) of
-                                {error, invalid_submission_address} ->
-                                    ?LOG_ERROR("Job submit rejected: invalid submission-address (~p)",
-                                               [wm_resource_utils:get_submission_address(
-                                                    wm_entity:get(request, Job4a))]),
-                                    {string, "Invalid submission-address"};
-                                ok ->
-                                    case assert_account_member(Job4a, User) of
-                                        {error, not_found} ->
-                                            ?LOG_ERROR("Job submit rejected: unknown account (~p)",
-                                                       [wm_entity:get(account_id, Job4a)]),
-                                            {string, "Unknown account"};
-                                        {error, forbidden} ->
-                                            ?LOG_ERROR("Job submit rejected: not a member of account (~p)",
-                                                       [wm_entity:get(account_id, Job4a)]),
-                                            {string, "Not a member of the requested account"};
-                                        {ok, Job4b} ->
-                                            Job5 = ensure_request_is_full(Job4b),
-                                            1 = wm_conf:update(Job5),
-                                            wm_scheduler:force_schedule(),
-                                            {string, JobId}
+                            case assert_job_log_paths(Job4a, User, Spool) of
+                                {error, Reason} ->
+                                    ?LOG_ERROR("Job submit rejected: invalid stdout/stderr (~p)", [Reason]),
+                                    {string, io_lib:format("Invalid stdout/stderr: ~p", [Reason])};
+                                {ok, Job4c} ->
+                                    case assert_submission_address(Job4c, IpStr) of
+                                        {error, invalid_submission_address} ->
+                                            ?LOG_ERROR("Job submit rejected: invalid submission-address (~p)",
+                                                       [wm_resource_utils:get_submission_address(
+                                                            wm_entity:get(request, Job4c))]),
+                                            {string, "Invalid submission-address"};
+                                        ok ->
+                                            case assert_account_member(Job4c, User) of
+                                                {error, not_found} ->
+                                                    ?LOG_ERROR("Job submit rejected: unknown account (~p)",
+                                                               [wm_entity:get(account_id, Job4c)]),
+                                                    {string, "Unknown account"};
+                                                {error, forbidden} ->
+                                                    ?LOG_ERROR("Job submit rejected: not a member of account (~p)",
+                                                               [wm_entity:get(account_id, Job4c)]),
+                                                    {string, "Not a member of the requested account"};
+                                                {ok, Job4b} ->
+                                                    Job5 = ensure_request_is_full(Job4b),
+                                                    1 = wm_conf:update(Job5),
+                                                    wm_scheduler:force_schedule(),
+                                                    {string, JobId}
+                                            end
                                     end
                             end
                     end
@@ -660,6 +666,19 @@ confine_optional_stdin(Path, Username) ->
         {error, Reason} ->
             {error, Reason}
     end.
+
+%% @doc Stdout/stderr must stay under the job log dir or the owner home.
+-spec assert_job_log_paths(#job{}, #user{}, string()) -> {ok, #job{}} | {error, term()}.
+assert_job_log_paths(Job, User, Spool) ->
+    Name = wm_entity:get(name, User),
+    Home =
+        case wm_posix_utils:get_user_home(Name) of
+            {ok, HomeDir} ->
+                HomeDir;
+            {error, _} ->
+                undefined
+        end,
+    wm_job_log:confine_job_logs(Job, Spool, Home).
 
 %% @doc Workdir must be shell-safe and under the owner's home (SFTP allowlist).
 -spec assert_job_workdir(#job{}, #user{}) -> ok | {error, term()}.

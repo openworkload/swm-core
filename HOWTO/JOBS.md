@@ -119,7 +119,8 @@ Set the standard input file.
 
 Set where to write standard output of the **job script**. The default is
 `$SWM_SPOOL/job/<job-id>/stdout.log`. Relative paths are resolved under that
-job log directory.
+job log directory. An absolute path must stay under that directory or under
+the submitter home. Paths with `..` are rejected.
 
 ```bash
 #SWM stdout <file_path>
@@ -132,7 +133,8 @@ Task processes from `swm-task` do **not** write to this file. See
 
 Set where to write standard error of the **job script**. The default is
 `$SWM_SPOOL/job/<job-id>/stderr.log`. Relative paths are resolved under that
-job log directory.
+job log directory. An absolute path must stay under that directory or under
+the submitter home. Paths with `..` are rejected.
 
 ```bash
 #SWM stderr <file_path>

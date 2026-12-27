@@ -23,6 +23,10 @@ std::string safe_write_exclusive(const std::string &dir,
                                  gid_t gid,
                                  mode_t mode = 0700);
 
+// Open an absolute log path for append. Walks each component with O_NOFOLLOW,
+// creates missing parents, and requires a regular file. Returns fd or -1.
+int safe_open_log_append(const std::string &path, uid_t uid, gid_t gid, mode_t mode = 0644);
+
 }  // namespace swm
 
 #endif

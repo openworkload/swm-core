@@ -12,6 +12,7 @@
 
 using swm::ensure_private_dir;
 using swm::job_runtime_dir;
+using swm::safe_open_log_append;
 using swm::safe_write_exclusive;
 
 namespace {
@@ -91,4 +92,46 @@ TEST(SafeFile, PrivateDirMode0700) {
   rmdir(dir.c_str());
   rmdir((parent + "/job").c_str());
   rmdir(parent.c_str());
+}
+
+TEST(SafeFile, OpenLogAppendCreatesRegularFile) {
+  const std::string dir = make_temp_dir();
+  ASSERT_FALSE(dir.empty());
+  const std::string path = dir + "/stdout.log";
+  const int fd = safe_open_log_append(path, geteuid(), getegid(), 0644);
+  ASSERT_GE(fd, 0);
+  ASSERT_EQ(write(fd, "ok\n", 3), 3);
+  close(fd);
+  struct stat st {};
+  ASSERT_EQ(lstat(path.c_str(), &st), 0);
+  EXPECT_TRUE(S_ISREG(st.st_mode));
+  unlink(path.c_str());
+  rmdir(dir.c_str());
+}
+
+TEST(SafeFile, OpenLogAppendRejectsSymlink) {
+  const std::string dir = make_temp_dir();
+  ASSERT_FALSE(dir.empty());
+  const std::string victim = dir + "/victim";
+  {
+    std::ofstream out(victim);
+    out << "keep-me";
+  }
+  const std::string link = dir + "/stdout.log";
+  ASSERT_EQ(symlink(victim.c_str(), link.c_str()), 0);
+  const int fd = safe_open_log_append(link, geteuid(), getegid(), 0644);
+  EXPECT_LT(fd, 0);
+  if (fd >= 0) {
+    close(fd);
+  }
+  std::ifstream in(victim);
+  std::string body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  EXPECT_EQ(body, "keep-me");
+  unlink(link.c_str());
+  unlink(victim.c_str());
+  rmdir(dir.c_str());
+}
+
+TEST(SafeFile, OpenLogAppendRejectsParentSegment) {
+  EXPECT_LT(safe_open_log_append("/tmp/../etc/passwd", geteuid(), getegid(), 0644), 0);
 }
