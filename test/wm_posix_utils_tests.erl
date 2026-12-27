@@ -39,3 +39,16 @@ get_system_uid_gid_rejects_bad_username_test() ->
     ?assertEqual({error, not_found}, wm_posix_utils:get_system_uid_gid("`id`")),
     ?assertEqual({error, not_found}, wm_posix_utils:get_system_uid_gid("alice;x")),
     ok.
+
+-spec lookup_does_not_leave_port_exit_when_trap_exit_test() -> ok.
+lookup_does_not_leave_port_exit_when_trap_exit_test() ->
+    process_flag(trap_exit, true),
+    Username = wm_posix_utils:get_current_user(),
+    ?assertMatch({ok, _}, wm_posix_utils:get_user_home(Username)),
+    ?assertMatch({ok, _, _}, wm_posix_utils:get_system_uid_gid(Username)),
+    receive
+        {'EXIT', Port, Reason} ->
+            ?assertEqual({unexpected_port_exit, Port, Reason}, none)
+    after 50 ->
+        ok
+    end.

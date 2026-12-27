@@ -156,13 +156,17 @@ run_argv(ExeName, Args) when is_list(ExeName), is_list(Args) ->
         Exe ->
             try
                 Port =
-                    open_port({spawn_executable, Exe},
-                              [{args, Args},
-                               eof,
-                               exit_status,
-                               use_stdio,
-                               stderr_to_stdout]),
-                collect_port(Port, [])
+                    open_port({spawn_executable, Exe}, [{args, Args}, eof, exit_status, use_stdio, stderr_to_stdout]),
+                %% open_port/2 links the port. SSH channel processes trap exits,
+                %% so a leftover {'EXIT', Port, normal} is delivered as a channel
+                %% message and crashes the SFTP subsystem.
+                true = unlink(Port),
+                try
+                    collect_port(Port, [])
+                after
+                    safe_port_close(Port),
+                    drain_port_exit(Port)
+                end
             catch
                 E:R ->
                     {error, {E, R}}
@@ -207,6 +211,15 @@ safe_port_close(Port) ->
     catch
         _:_ ->
             ok
+    end.
+
+-spec drain_port_exit(port()) -> ok.
+drain_port_exit(Port) ->
+    receive
+        {'EXIT', Port, _} ->
+            ok
+    after 0 ->
+        ok
     end.
 
 -spec flatten_port_data([string() | binary()]) -> string().
