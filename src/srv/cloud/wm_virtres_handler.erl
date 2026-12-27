@@ -1,7 +1,8 @@
 -module(wm_virtres_handler).
 
 -export([get_remote/1, request_partition/2, request_partition_existence/2, is_job_partition_ready/1, update_job/3,
-         update_job/2, upload_swm_worker/2, start_job_data_uploading/3, start_job_data_downloading/3,
+         update_job/2, upload_swm_worker/2, upload_job_node_identity/2, start_job_data_uploading/3,
+         start_job_data_downloading/3,
          validate_job_input_files/1, delete_partition/4, spawn_partition/2, wait_for_partition_fetch/0,
          wait_for_wm_resources_readiness/0, wait_for_wm_resources_readiness/1, wait_for_ssh_connection/1,
          wait_for_ssh_connection/2, remove_relocation_entities/1, ensure_entities_created/3,
@@ -142,6 +143,72 @@ upload_swm_worker(RemoteNodeId, SshUserDir) ->
             {ToAddr, _} = wm_conf:get_relative_address(ToNode, MyNode),
             Port = wm_conf:g(ssh_prov_listen_port, {?DEFAULT_SSH_PROVISION_PORT, integer}),
             wm_file_transfer:upload_file_sftp_sync(ToAddr, Port, LocalWorkerPath, RemoteFile, SshUserDir)
+    end.
+
+%% @doc Issue a per-VM node certificate and upload it with the parent node cert.
+%% The shared worker archive does not contain the control-plane node key.
+-spec upload_job_node_identity(node_id(), string()) -> ok | {error, term()}.
+upload_job_node_identity(RemoteNodeId, SshUserDir) ->
+    case wm_conf:select(node, {id, RemoteNodeId}) of
+        {ok, ToNode} ->
+            NodeName = wm_entity:get(name, ToNode),
+            Spool = os:getenv("SWM_SPOOL"),
+            case issue_and_stage_job_identity(Spool, RemoteNodeId, NodeName) of
+                {ok, Cert, Key, ParentCert} ->
+                    {ok, MyNode} = wm_self:get_node(),
+                    {ToAddr, _} = wm_conf:get_relative_address(ToNode, MyNode),
+                    Port = wm_conf:g(ssh_prov_listen_port, {?DEFAULT_SSH_PROVISION_PORT, integer}),
+                    %% Stage outside the worker archive extract path so unpack
+                    %% cannot wipe the identity. Cloud-init copies these files
+                    %% into spool/secure after the archive is unpacked.
+                    upload_identity_files(ToAddr,
+                                          Port,
+                                          SshUserDir,
+                                          [{Cert, "/opt/swm/job-node-identity/cert.pem"},
+                                           {Key, "/opt/swm/job-node-identity/key.pem"},
+                                           {ParentCert, "/opt/swm/job-node-identity/parent-cert.pem"}]);
+                {error, Reason} ->
+                    {error, Reason}
+            end;
+        _ ->
+            {error, {node_not_found, RemoteNodeId}}
+    end.
+
+-spec issue_and_stage_job_identity(string() | false, node_id(), string()) ->
+                                      {ok, string(), string(), string()} | {error, term()}.
+issue_and_stage_job_identity(Spool, _NodeId, _NodeName) when Spool =:= false; Spool =:= "" ->
+    {error, spool_unset};
+issue_and_stage_job_identity(Spool, NodeId, NodeName) ->
+    Dest = filename:join([Spool, "secure", "job-nodes", NodeId]),
+    ParentCert = filename:join([Spool, "secure", "node", "cert.pem"]),
+    case filelib:is_regular(ParentCert) of
+        false ->
+            {error, parent_cert_missing};
+        true ->
+            case wm_cert:issue_node_cert(Dest, NodeId, NodeName) of
+                ok ->
+                    {ok,
+                     filename:join(Dest, "cert.pem"),
+                     filename:join(Dest, "key.pem"),
+                     ParentCert};
+                {error, Reason} ->
+                    {error, Reason}
+            end
+    end.
+
+-spec upload_identity_files(term(), integer(), string(), [{string(), string()}]) -> ok | {error, term()}.
+upload_identity_files(_Addr, _Port, _UserDir, []) ->
+    ok;
+upload_identity_files(Addr, Port, UserDir, [{Local, Remote} | Rest]) ->
+    case wm_file_transfer:upload_file_sftp_sync(Addr, Port, Local, Remote, UserDir) of
+        ok ->
+            upload_identity_files(Addr, Port, UserDir, Rest);
+        {error, Reason} ->
+            %% Remote directory may not exist until cloud-init creates it.
+            %% Keep Reason used when TEST builds expand LOG macros to ok.
+            _ = Reason,
+            ?LOG_DEBUG("Job node identity upload not ready: ~p", [Reason]),
+            {error, not_ready}
     end.
 
 -spec start_job_data_uploading(node_id(), job_id(), string()) -> {ok, string()}.

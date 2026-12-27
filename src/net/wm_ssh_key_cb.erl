@@ -68,9 +68,9 @@ is_auth_key(PublicKey, _User, DaemonOptions) ->
             ?LOG_ERROR("SSH is_auth_key: spool not set in key_cb options"),
             false;
         Spool ->
-            case authorized_node_pubkey(Spool) of
-                {ok, AuthKey} ->
-                    PublicKey =:= AuthKey;
+            case authorized_node_pubkeys(Spool) of
+                {ok, AuthKeys} ->
+                    lists:member(PublicKey, AuthKeys);
                 {error, Reason} ->
                     %% Keep Reason used when TEST builds expand LOG macros to ok.
                     _ = Reason,
@@ -192,7 +192,45 @@ normalize_spool(_) ->
 
 -spec authorized_node_pubkey(string()) -> {ok, public_key:public_key()} | {error, term()}.
 authorized_node_pubkey(Spool) ->
-    {CaFile, _KeyFile, CertFile} = wm_utils:get_node_cert_paths(Spool),
+    {_CaFile, _KeyFile, CertFile} = wm_utils:get_node_cert_paths(Spool),
+    node_cert_pubkey(Spool, CertFile).
+
+%% @doc Local node key, plus node-profile peer certs under secure/peers/.
+-spec authorized_node_pubkeys(string()) -> {ok, [public_key:public_key()]} | {error, term()}.
+authorized_node_pubkeys(Spool) ->
+    case authorized_node_pubkey(Spool) of
+        {ok, LocalKey} ->
+            {ok, [LocalKey | peer_node_pubkeys(Spool)]};
+        Error ->
+            Error
+    end.
+
+-spec peer_node_pubkeys(string()) -> [public_key:public_key()].
+peer_node_pubkeys(Spool) ->
+    Dir = filename:join([Spool, "secure", "peers"]),
+    case file:list_dir(Dir) of
+        {ok, Names} ->
+            lists:filtermap(fun(Name) ->
+                               case filename:extension(Name) of
+                                   ".pem" ->
+                                       case node_cert_pubkey(Spool, filename:join(Dir, Name)) of
+                                           {ok, Key} ->
+                                               {true, Key};
+                                           _ ->
+                                               false
+                                       end;
+                                   _ ->
+                                       false
+                               end
+                            end,
+                            Names);
+        _ ->
+            []
+    end.
+
+-spec node_cert_pubkey(string(), string()) -> {ok, public_key:public_key()} | {error, term()}.
+node_cert_pubkey(Spool, CertFile) ->
+    {CaFile, _KeyFile, _CertFile} = wm_utils:get_node_cert_paths(Spool),
     case read_pem_der(CertFile) of
         {ok, CertDer} ->
             case wm_cert:profile_from_der(CertDer) of

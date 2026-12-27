@@ -54,6 +54,7 @@ WORKER_CLUSTER_PUBLIC_FILES = ("cert.pem", "ca-chain-cert.pem")
 WORKER_ARCHIVE_DENY_SUBSTRINGS = (
     "secure/cluster/private/",
     "secure/grid/private/",
+    "secure/node/key.pem",
 )
 SWM_VERSION_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -446,7 +447,7 @@ def run_create_cert(args: list[str], opts: dict[str, str]) -> None:
 
 def generate_certificates(opts: dict[str, str]) -> None:
     if opts.get("SKIP_CERTIFICATES", False):
-        LOG.info("Skip certificates generation (provided with worker archive)")
+        LOG.info("Skip certificates generation (node identity is provided separately)")
         return
     if opts["DIVISION"] != "grid" and not opts["SWM_SKY_PORT"]:
         LOG.info("Skip certificates generation")
@@ -655,7 +656,7 @@ def get_args() -> argparse.Namespace:
         help=(
             "Setup a cloud job node: 'main' parents via localhost and the local "
             "parent port; 'compute' parents via --parent-host on API port 10001. "
-            "Skips certificate generation (certs ship in the worker archive)."
+            "Skips certificate generation (the control plane uploads the node identity)."
         ),
     )
 
@@ -726,8 +727,16 @@ def apply_job_node_defaults(opts: dict[str, str]) -> None:
     if not role:
         return
 
-    # Job VMs ship certificates inside the worker archive.
+    # Job VMs receive a per-node certificate from the control plane.
     opts["SKIP_CERTIFICATES"] = True
+    spool = opts.get("SWM_SPOOL", "/opt/swm/spool")
+    node_key = os.path.join(spool, "secure", "node", "key.pem")
+    node_cert = os.path.join(spool, "secure", "node", "cert.pem")
+    if not (os.path.isfile(node_key) and os.path.isfile(node_cert)):
+        LOG.error("Job node identity is missing: %s and %s", node_cert, node_key)
+        sys.exit(1)
+    os.chmod(node_key, 0o600)
+    os.chmod(node_cert, 0o644)
     # Do not rebuild the worker archive on a live job node.
     opts["SKIP_ARCHIVE"] = True
 
@@ -849,17 +858,21 @@ def stage_worker_cluster_public(cluster_src: str, cluster_dst: str) -> None:
 
 
 def stage_worker_secure(spool_dir: str, stage_secure: str) -> None:
-    """Stage secure material for the worker archive (public CA + node + host)."""
+    """Stage secure material for the worker archive (public CA + host keys).
+
+    The control-plane node private key is not copied. Each job VM receives its
+    own node certificate from the control plane after the archive is unpacked.
+    """
     cluster_src = os.path.join(spool_dir, "secure", "cluster")
-    node_src = os.path.join(spool_dir, "secure", "node")
     host_src = os.path.join(spool_dir, "secure", "host")
-    for key_dir in (cluster_src, node_src, host_src):
+    for key_dir in (cluster_src, host_src):
         if not os.path.isdir(key_dir):
             LOG.error(f"No such key directory: {key_dir}")
             sys.exit(1)
     make_dirs(stage_secure)
     stage_worker_cluster_public(cluster_src, os.path.join(stage_secure, "cluster"))
-    copy_and_overwrite(node_src, os.path.join(stage_secure, "node"))
+    make_dirs(os.path.join(stage_secure, "node"))
+    make_dirs(os.path.join(stage_secure, "peers"))
     copy_and_overwrite(host_src, os.path.join(stage_secure, "host"))
 
 

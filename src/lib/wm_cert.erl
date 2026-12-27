@@ -1,6 +1,6 @@
 -module(wm_cert).
 
--export([create/3, get_uid/1, profile/1, profile_from_der/1]).
+-export([create/3, issue_node_cert/3, get_uid/1, profile/1, profile_from_der/1]).
 
 -include_lib("public_key/include/public_key.hrl").
 -include_lib("public_key/include/OTP-PUB-KEY.hrl").
@@ -119,6 +119,40 @@ create_node_cert(NodeID, CommonName) ->
     sign_req(SecureDir, openssl_cmd(), CADir, "node_cert", ReqFile, CertFile, dns_sans(CommonName)),
     remove_rnd(SecureDir, "node").
 
+%% @doc Issue a node certificate into DestDir without replacing the local node identity.
+%% DestDir receives cert.pem and key.pem. Uses SWM_SPOOL and DN env vars; never reads stdin.
+-spec issue_node_cert(string(), string(), string()) -> ok | {error, term()}.
+issue_node_cert(DestDir, NodeID, CommonName)
+    when is_list(DestDir), is_list(NodeID), is_list(CommonName), NodeID =/= "", CommonName =/= "" ->
+    case os:getenv(?ENV_SPOOL) of
+        SpoolDir when is_list(SpoolDir), SpoolDir =/= "" ->
+            SecureDir = filename:join([SpoolDir, secure_dirname()]),
+            CADir = filename:join([SecureDir, cacluster_dirname()]),
+            KeyFile = filename:join([DestDir, "key.pem"]),
+            ReqFile = filename:join([DestDir, "req.pem"]),
+            CertFile = filename:join([DestDir, "cert.pem"]),
+            CnfFile = filename:join([DestDir, "req.cnf"]),
+            try
+                ok = filelib:ensure_dir(filename:join(DestDir, "cert.pem")),
+                create_rnd(SecureDir, "node"),
+                DN = env_dn(NodeID, CommonName),
+                ok = file:write_file(CnfFile, req_cnf(DN, DestDir)),
+                create_req(SecureDir, openssl_cmd(), CnfFile, KeyFile, ReqFile),
+                sign_req(SecureDir, openssl_cmd(), CADir, "node_cert", ReqFile, CertFile, dns_sans(CommonName)),
+                _ = file:change_mode(KeyFile, 8#600),
+                _ = file:change_mode(CertFile, 8#644),
+                remove_rnd(SecureDir, "node"),
+                ok
+            catch
+                _:Reason ->
+                    {error, Reason}
+            end;
+        _ ->
+            {error, spool_unset}
+    end;
+issue_node_cert(_, _, _) ->
+    {error, badarg}.
+
 -spec create_user_cert(string(), string()) -> atom().
 create_user_cert(UserID, Name) ->
     SpoolDir = ask("Spool directory", ?ENV_SPOOL),
@@ -176,6 +210,27 @@ ask(Name, DefaultEnv) ->
         Value ->
             Value
     end.
+
+-spec env_or(string(), string()) -> string().
+env_or(Name, Default) ->
+    case os:getenv(Name) of
+        false ->
+            Default;
+        "" ->
+            Default;
+        Value ->
+            Value
+    end.
+
+-spec env_dn(string(), string()) -> #dn{}.
+env_dn(ID, CommonName) ->
+    #dn{commonName = CommonName,
+        id = ID,
+        organizationalUnitName = env_or(?ENV_UNIT, "swm"),
+        organizationName = env_or(?ENV_ORG, "swm"),
+        localityName = env_or(?ENV_LOCALITY, "local"),
+        countryName = env_or(?ENV_COUNTRY, "US"),
+        emailAddress = env_or(?ENV_EMAIL, "admin@localhost")}.
 
 -spec ask_ca_dn(string(), string()) -> #dn{}.
 ask_ca_dn(ID, CommonName) ->

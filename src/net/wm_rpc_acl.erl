@@ -3,8 +3,8 @@
 %% RPC authorization for the mTLS API port (wm_session).
 %% Default deny. Roles: node | admin | user | unknown.
 
--export([peer_uid/1, peer_profile/1, classify_uid/1, classify_peer/1, role_after_profile/2, allowed/3, is_admin_acl/1,
-         is_admin_user/1]).
+-export([peer_uid/1, peer_profile/1, classify_uid/1, classify_peer/1, role_after_profile/2, allowed/3, check_node_rpc/4,
+         is_admin_acl/1, is_admin_user/1]).
 
 -include("../lib/wm_entity.hrl").
 -include("../lib/wm_log.hrl").
@@ -83,7 +83,7 @@ classify_uid(Uid) when is_list(Uid) ->
                             user
                     end;
                 not_found ->
-                    case uid_matches_node_cert(Uid) of
+                    case uid_matches_node_cert(Uid) orelse uid_matches_parent_cert(Uid) of
                         true ->
                             node;
                         false ->
@@ -99,15 +99,10 @@ classify_uid(Uid) when is_list(Uid) ->
     end.
 
 %% @doc Whether role may invoke Module:Fun over RPC.
-%% Node role: wm_conf/wm_db are Fun-allowlisted (mesh sync/reset only);
-%% other mesh modules remain module-wide.
+%% Node role uses an explicit {Module, Fun} allowlist of mesh messages.
 -spec allowed(rpc_role(), atom(), atom()) -> boolean().
-allowed(node, wm_conf, Fun) when is_atom(Fun) ->
-    lists:member(Fun, node_conf_funs());
-allowed(node, wm_db, Fun) when is_atom(Fun) ->
-    lists:member(Fun, node_db_funs());
-allowed(node, Module, _Fun) when is_atom(Module) ->
-    lists:member(Module, node_modules());
+allowed(node, Module, Fun) when is_atom(Module), is_atom(Fun) ->
+    lists:member(Fun, node_funs(Module));
 allowed(admin, wm_admin, _Fun) ->
     true;
 allowed(admin, _, _) ->
@@ -115,6 +110,15 @@ allowed(admin, _, _) ->
 allowed(user, _, _) ->
     false;
 allowed(unknown, _, _) ->
+    false.
+
+%% @doc Shape and parent/child checks for a node-role RPC.
+%% Msg is the cast argument tuple, [] for an atom cast, or {Module, Call}
+%% for a wm_api:recv call.
+-spec check_node_rpc(atom(), atom(), term(), string() | unknown) -> boolean().
+check_node_rpc(Module, Fun, Msg, PeerUid) when is_atom(Module), is_atom(Fun) ->
+    shape_ok(Module, Fun, Msg) andalso relation_ok(Module, Fun, Msg, PeerUid);
+check_node_rpc(_, _, _, _) ->
     false.
 
 %% @doc True if acl string grants RPC admin (token "admin").
@@ -134,32 +138,250 @@ is_admin_user(User) ->
 %% Allowlists
 %% ============================================================================
 
--spec node_modules() -> [atom()].
-node_modules() ->
-    [wm_api,
-     wm_core,
-     wm_compute,
-     wm_pmix,
-     wm_data,
-     wm_event,
-     wm_factory,
-     wm_factory_mst,
-     wm_factory_commit,
-     wm_factory_proc,
-     wm_factory_virtres,
-     wm_mst,
-     wm_commit,
-     wm_proc,
-     wm_virtres,
-     wm_pinger].
+-spec node_funs(atom()) -> [atom()].
+node_funs(wm_api) ->
+    [recv];
+node_funs(wm_core) ->
+    [event, reload_services];
+node_funs(wm_compute) ->
+    [recv, job_arrived, pmix_start_rank, job_metrics, event];
+node_funs(wm_pmix) ->
+    [pmix_start_rank, rank_done, pmix_fence_contrib, pmix_fence_result, job_metrics];
+node_funs(wm_data) ->
+    [data_sending];
+node_funs(wm_event) ->
+    [cast_subscribers, forward_event_locally];
+node_funs(wm_factory) ->
+    factory_funs();
+node_funs(wm_factory_mst) ->
+    factory_funs();
+node_funs(wm_factory_commit) ->
+    factory_funs();
+node_funs(wm_factory_proc) ->
+    factory_funs();
+node_funs(wm_factory_virtres) ->
+    factory_funs();
+node_funs(wm_pinger) ->
+    [recv, ping, route];
+node_funs(wm_conf) ->
+    [sync_schema_request, sync_schema_reply, sync_config_request, sync_config_reply, event];
+node_funs(wm_db) ->
+    [reset_db_request, reset_db_reply, reset_tabs_request, reset_tabs_reply];
+node_funs(_) ->
+    [].
 
--spec node_conf_funs() -> [atom()].
-node_conf_funs() ->
-    [sync_schema_request, sync_schema_reply, sync_config_request, sync_config_reply, event].
+-spec factory_funs() -> [atom()].
+factory_funs() ->
+    [get_task_nodes, task_nodes, send_event, event].
 
--spec node_db_funs() -> [atom()].
-node_db_funs() ->
-    [reset_db_request, reset_db_reply, reset_tabs_request, reset_tabs_reply].
+%% ============================================================================
+%% Node RPC shape and relationship checks
+%% ============================================================================
+
+-spec shape_ok(atom(), atom(), term()) -> boolean().
+shape_ok(_Module, recv, {Module, Call}) when is_atom(Module) ->
+    call_shape_ok(Module, Call);
+shape_ok(wm_pinger, recv, ping) ->
+    true;
+shape_ok(wm_pinger, ping, _) ->
+    true;
+shape_ok(wm_pinger, route, {_, _, _, _, _, Route}) ->
+    is_list(Route);
+shape_ok(wm_conf, sync_schema_request, {Hashes, From}) ->
+    is_list(Hashes) andalso is_addr(From);
+shape_ok(wm_conf, sync_schema_reply, {Meta, Parent}) ->
+    (Meta =:= not_ready orelse is_list(Meta)) andalso is_addr(Parent);
+shape_ok(wm_conf, sync_config_request, {Hashes, From, Me}) ->
+    is_list(Hashes) andalso is_addr(From) andalso is_addr(Me);
+shape_ok(wm_conf, sync_config_reply, {Tabs, Parent}) ->
+    (Tabs =:= not_ready orelse is_list(Tabs)) andalso is_addr(Parent);
+shape_ok(wm_conf, event, {need_tabs_update, _Data}) ->
+    true;
+shape_ok(wm_conf, event, {Type, _Data}) ->
+    is_atom(Type);
+shape_ok(wm_db, reset_db_request, {From}) ->
+    is_addr(From);
+shape_ok(wm_db, reset_db_reply, {_Result, From}) ->
+    is_addr(From);
+shape_ok(wm_db, reset_tabs_request, {Tabs, From}) ->
+    is_list(Tabs) andalso is_addr(From);
+shape_ok(wm_db, reset_tabs_reply, {_Result, From}) ->
+    is_addr(From);
+shape_ok(wm_core, reload_services, []) ->
+    true;
+shape_ok(wm_core, event, {Type, _Data}) ->
+    is_atom(Type);
+shape_ok(wm_compute, job_arrived, {_Nodes, JobId}) ->
+    is_list(JobId) orelse is_binary(JobId);
+shape_ok(wm_compute, event, {Type, _Data}) ->
+    is_atom(Type);
+shape_ok(wm_compute, job_metrics, {JobId, Map, _Node}) ->
+    (is_list(JobId) orelse is_binary(JobId)) andalso is_map(Map);
+shape_ok(wm_compute, pmix_start_rank, Args) ->
+    is_tuple(Args) andalso tuple_size(Args) >= 5;
+shape_ok(wm_pmix, Fun, Args) when Fun =:= pmix_start_rank; Fun =:= rank_done; Fun =:= pmix_fence_contrib;
+                                 Fun =:= pmix_fence_result; Fun =:= job_metrics ->
+    is_tuple(Args);
+shape_ok(wm_data, data_sending, {Module, Binary, _Meta}) ->
+    is_atom(Module) andalso is_binary(Binary);
+shape_ok(wm_event, cast_subscribers, {Type, _Data}) ->
+    is_atom(Type);
+shape_ok(wm_event, forward_event_locally, {Module, _Msg}) ->
+    is_atom(Module);
+shape_ok(Module, get_task_nodes, {_Id, From}) ->
+    is_factory(Module) andalso is_addr(From);
+shape_ok(Module, task_nodes, {_Id, Nodes}) ->
+    is_factory(Module) andalso is_list(Nodes);
+shape_ok(Module, send_event, {From, _Id, _Msg}) ->
+    is_factory(Module) andalso is_addr(From);
+shape_ok(Module, event, {Type, _Data}) ->
+    is_factory(Module) andalso is_atom(Type);
+shape_ok(_, _, _) ->
+    false.
+
+-spec call_shape_ok(atom(), term()) -> boolean().
+call_shape_ok(wm_pinger, ping) ->
+    true;
+call_shape_ok(wm_compute, {checkpoint_now, JobId}) ->
+    is_list(JobId) orelse is_binary(JobId);
+call_shape_ok(_, _) ->
+    false.
+
+-spec relation_ok(atom(), atom(), term(), string() | unknown) -> boolean().
+relation_ok(wm_db, reset_db_request, _Msg, PeerUid) ->
+    peer_is_parent(PeerUid);
+relation_ok(wm_db, reset_tabs_request, _Msg, PeerUid) ->
+    peer_is_parent(PeerUid);
+relation_ok(wm_db, reset_db_reply, _Msg, PeerUid) ->
+    peer_is_child(PeerUid);
+relation_ok(wm_db, reset_tabs_reply, _Msg, PeerUid) ->
+    peer_is_child(PeerUid);
+relation_ok(wm_conf, sync_schema_request, _Msg, PeerUid) ->
+    peer_is_child(PeerUid);
+relation_ok(wm_conf, sync_config_request, _Msg, PeerUid) ->
+    peer_is_child(PeerUid);
+relation_ok(wm_conf, sync_schema_reply, _Msg, PeerUid) ->
+    peer_is_parent(PeerUid);
+relation_ok(wm_conf, sync_config_reply, _Msg, PeerUid) ->
+    peer_is_parent(PeerUid);
+relation_ok(wm_conf, event, {need_tabs_update, _}, PeerUid) ->
+    peer_is_child(PeerUid);
+relation_ok(_Module, _Fun, _Msg, PeerUid) ->
+    is_list(PeerUid) andalso PeerUid =/= "".
+
+-spec peer_is_parent(string() | unknown) -> boolean().
+peer_is_parent(PeerUid) when is_list(PeerUid), PeerUid =/= "" ->
+    case parent_uid_from_table() of
+        PeerUid ->
+            true;
+        TableUid when is_list(TableUid), TableUid =/= "" ->
+            false;
+        _ ->
+            %% Bootstrap before the parent row is synced.
+            parent_cert_uid() =:= PeerUid
+            orelse (has_parent() andalso local_cert_uid() =:= PeerUid)
+    end;
+peer_is_parent(_) ->
+    false.
+
+-spec peer_is_child(string() | unknown) -> boolean().
+peer_is_child(PeerUid) when is_list(PeerUid), PeerUid =/= "" ->
+    case topology_child(PeerUid) of
+        true ->
+            true;
+        false ->
+            %% Shared node identity: on-prem children and job compute nodes
+            %% present the same UID as this node's certificate.
+            local_cert_uid() =:= PeerUid
+    end;
+peer_is_child(_) ->
+    false.
+
+-spec topology_child(string()) -> boolean().
+topology_child(PeerUid) ->
+    try wm_topology:is_my_direct_child(PeerUid) of
+        true ->
+            true;
+        _ ->
+            false
+    catch
+        _:_ ->
+            false
+    end.
+
+-spec has_parent() -> boolean().
+has_parent() ->
+    try wm_core:get_parent() of
+        not_found ->
+            false;
+        _Addr ->
+            true
+    catch
+        _:_ ->
+            false
+    end.
+
+-spec local_cert_uid() -> string() | undefined.
+local_cert_uid() ->
+    case spool_dir() of
+        undefined ->
+            undefined;
+        Spool ->
+            {_Ca, _Key, CertFile} = wm_utils:get_node_cert_paths(Spool),
+            case cert_file_uid(CertFile) of
+                Uid when is_list(Uid), Uid =/= "" ->
+                    Uid;
+                _ ->
+                    undefined
+            end
+    end.
+
+-spec parent_cert_uid() -> string() | undefined.
+parent_cert_uid() ->
+    case spool_dir() of
+        undefined ->
+            undefined;
+        Spool ->
+            Cert = filename:join([Spool, "secure", "peers", "parent-cert.pem"]),
+            case cert_file_uid(Cert) of
+                Uid when is_list(Uid), Uid =/= "" ->
+                    Uid;
+                _ ->
+                    undefined
+            end
+    end.
+
+-spec parent_uid_from_table() -> string() | undefined.
+parent_uid_from_table() ->
+    try wm_core:get_parent() of
+        not_found ->
+            undefined;
+        Addr ->
+            case wm_conf:select_node(Addr) of
+                {ok, Node} ->
+                    case wm_entity:get(id, Node) of
+                        Id when is_list(Id), Id =/= "" ->
+                            Id;
+                        _ ->
+                            undefined
+                    end;
+                _ ->
+                    undefined
+            end
+    catch
+        _:_ ->
+            undefined
+    end.
+
+-spec is_addr(term()) -> boolean().
+is_addr({Host, Port}) ->
+    (is_list(Host) orelse is_binary(Host)) andalso is_integer(Port);
+is_addr(Addr) ->
+    is_list(Addr) orelse is_atom(Addr).
+
+-spec is_factory(atom()) -> boolean().
+is_factory(Module) ->
+    lists:member(Module, [wm_factory, wm_factory_mst, wm_factory_commit, wm_factory_proc, wm_factory_virtres]).
 
 %% ============================================================================
 %% Classification helpers
@@ -223,13 +445,12 @@ spool_dir() ->
 
 -spec uid_matches_node_cert(string()) -> boolean().
 uid_matches_node_cert(Uid) ->
-    case spool_dir() of
-        undefined ->
-            false;
-        Spool ->
-            {_Ca, _Key, CertFile} = wm_utils:get_node_cert_paths(Spool),
-            cert_file_uid(CertFile) =:= Uid
-    end.
+    local_cert_uid() =:= Uid.
+
+%% @doc Parent node cert uploaded for job VMs (secure/peers/parent-cert.pem).
+-spec uid_matches_parent_cert(string()) -> boolean().
+uid_matches_parent_cert(Uid) ->
+    parent_cert_uid() =:= Uid.
 
 %% @doc Any end-entity under secure/users/<name>/cert.pem with matching UID.
 -spec uid_matches_spool_user_cert(string()) -> boolean().

@@ -161,11 +161,19 @@ verify_rpc(Module, Fun, Msg, Socket) ->
             ?LOG_WARN("RPC forbidden: uid=~p role=~p profile=~p ~p:~p",
                       [Uid, Role, wm_rpc_acl:peer_profile(Socket), Module, Fun]),
             {error, forbidden};
-        true when Role =:= node, Fun =:= route ->
-            case Msg of
-                {StartAddr, EndAddr, RouteID, Requestor, D, Route} ->
-                    {ok, {StartAddr, EndAddr, RouteID, Requestor, D, [node() | Route]}};
-                _ ->
+        true when Role =:= node ->
+            case wm_rpc_acl:check_node_rpc(Module, Fun, Msg, Uid) of
+                false ->
+                    ?LOG_WARN("RPC rejected: uid=~p ~p:~p", [Uid, Module, Fun]),
+                    {error, forbidden};
+                true when Fun =:= route ->
+                    case Msg of
+                        {StartAddr, EndAddr, RouteID, Requestor, D, Route} ->
+                            {ok, {StartAddr, EndAddr, RouteID, Requestor, D, [node() | Route]}};
+                        _ ->
+                            {ok, Msg}
+                    end;
+                true ->
                     {ok, Msg}
             end;
         true ->

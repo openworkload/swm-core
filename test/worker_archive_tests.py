@@ -66,7 +66,9 @@ class WorkerArchiveSecureTests(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(stage, "cluster", "ca-chain-cert.pem")))
         self.assertFalse(os.path.exists(os.path.join(stage, "cluster", "private")))
         self.assertFalse(os.path.exists(os.path.join(stage, "cluster", "serial")))
-        self.assertTrue(os.path.isfile(os.path.join(stage, "node", "key.pem")))
+        self.assertFalse(os.path.exists(os.path.join(stage, "node", "key.pem")))
+        self.assertTrue(os.path.isdir(os.path.join(stage, "node")))
+        self.assertTrue(os.path.isdir(os.path.join(stage, "peers")))
         self.assertTrue(os.path.isfile(os.path.join(stage, "host", "ssh_host_rsa_key")))
 
     def test_denied_members_detects_ca_private(self) -> None:
@@ -74,10 +76,19 @@ class WorkerArchiveSecureTests(unittest.TestCase):
             "1.0.0/bin/swm",
             "spool/secure/cluster/cert.pem",
             "spool/secure/cluster/private/key.pem",
-            "spool/secure/node/key.pem",
+            "spool/secure/cluster/cert.pem",
         ]
         denied = SETUP.worker_archive_denied_members(names)
         self.assertEqual(denied, ["spool/secure/cluster/private/key.pem"])
+
+    def test_denied_members_detects_node_key(self) -> None:
+        names = [
+            "spool/secure/cluster/cert.pem",
+            "spool/secure/node/key.pem",
+            "spool/secure/node/cert.pem",
+        ]
+        denied = SETUP.worker_archive_denied_members(names)
+        self.assertEqual(denied, ["spool/secure/node/key.pem"])
 
     def test_assert_safe_rejects_bad_archive(self) -> None:
         bad = os.path.join(self.tmp, "bad-worker.tar.gz")
@@ -95,7 +106,6 @@ class WorkerArchiveSecureTests(unittest.TestCase):
             for name, body in (
                 ("spool/secure/cluster/cert.pem", b"cert\n"),
                 ("spool/secure/cluster/ca-chain-cert.pem", b"chain\n"),
-                ("spool/secure/node/key.pem", b"node\n"),
                 ("spool/secure/host/ssh_host_rsa_key", b"host\n"),
             ):
                 info = tarfile.TarInfo(name=name)

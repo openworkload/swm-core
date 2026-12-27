@@ -37,16 +37,17 @@ That archive must not contain the cluster (or grid) CA private key.
 | Included | Not included |
 |----------|--------------|
 | `secure/cluster/cert.pem`, `ca-chain-cert.pem` | `secure/cluster/private/`, CA ops files (`serial`, `index*`, `newcerts/`, …) |
-| `secure/node/{cert,key}.pem` | `secure/grid/` |
-| `secure/host/` SSH host keys | `secure/users/` |
+| empty `secure/node/` and `secure/peers/` directories | `secure/node/key.pem`, `secure/node/cert.pem` |
+| `secure/host/` SSH host keys | `secure/grid/`, `secure/users/` |
 
-Packaging fails if the tarball would contain `secure/cluster/private/` or
-`secure/grid/private/`.
+Packaging fails if the tarball would contain `secure/cluster/private/`,
+`secure/grid/private/`, or `secure/node/key.pem`.
 
-Residual risk: job VMs still receive a copy of the Sky Port **node** key so
-mesh mTLS works. A job user who can read `/opt` can impersonate that node
-identity. Per-VM node certificates (issued on the control plane and injected
-outside the shared archive) are a follow-up hardening step.
+After the worker archive is unpacked, the control plane issues a node
+certificate for the job partition manager and uploads that certificate, its
+key, and the control-plane node certificate. Cloud-init installs those files
+under `secure/node/` and `secure/peers/parent-cert.pem` before setup. The job
+VM identity is not the control-plane node identity.
 
 ## Certificate issuance
 
@@ -101,7 +102,7 @@ After mTLS, `wm_session` checks the peer certificate UID and allows only:
 
 | Peer role | How classified | Allowed RPC targets |
 |-----------|----------------|---------------------|
-| `node` | UID in the node table, or matches `$SWM_SPOOL/secure/node/cert.pem` | Mesh modules (`wm_compute`, `wm_conf`, `wm_db`, `wm_pinger`, factories, and related) |
+| `node` | UID in the node table, or matches the local node cert or `secure/peers/parent-cert.pem` | Mesh `{Module, Fun}` allowlist. Config/DB write verbs are denied. Reset and sync replies require the parent. Sync and reset requests require a child. |
 | `admin` | User with `acl` containing `admin`, or name equals `SWM_ADMIN_USER`, or bootstrap match under `secure/users/*/cert.pem` before the user row exists | `wm_admin` only (`swmctl`) |
 | `user` | Other user UIDs | None (use the REST `/user` API) |
 | `unknown` | No match | None |
@@ -207,8 +208,9 @@ Sky Port runs two OTP SSH daemons inside the BEAM process:
 
 - Use **public-key** authentication only. Password login is off.
 - The client uses the CA-issued **node** private key (`secure/node/key.pem`).
-- The server accepts a key only if it matches the node certificate and that
-  certificate validates against `secure/cluster/cert.pem`.
+- The server accepts a key if it matches the local node certificate, or a
+  node-profile certificate under `secure/peers/`, and that certificate
+  validates against `secure/cluster/cert.pem`.
 - Interactive shell and remote `exec` are disabled.
 - `secure/host/` holds SSH host keys for the daemon identity. It does not hold
   user login keys.

@@ -273,18 +273,22 @@ creating(cast,
     wm_virtres_handler:update_job([{state_details, "Uploading the worker"}], JobId, ErrMsg),
     case wm_virtres_handler:upload_swm_worker(PartMgrNodeId, get_ssh_user_dir()) of
         ok ->
-            ?LOG_INFO("SWM worker uploaded, wait for ssh tunnel for job ~p", [JobId]),
-            wm_virtres_handler:update_job([{state_details, "Start secured tunnel"}], JobId, ErrMsg),
-            case wm_ssh_client:start_link() of
-                {ok, SshTunnelClientPid} ->
-                    ?LOG_INFO("SSH tunnel client process started, pid: ~p, job: ~p", [SshTunnelClientPid, JobId]),
-                    Timer = wm_virtres_handler:wait_for_ssh_connection(ssh_check_swm_port, immediate),
-                    {next_state,
-                     creating,
-                     MState#mstate{ssh_tunnel_conn_timer = Timer, ssh_tunnel_client_pid = SshTunnelClientPid}};
-                {error, Error} ->
-                    ?LOG_ERROR("Can't get SSH tunnel client: ~p, job: ~p", [Error, JobId]),
-                    {stop, {shutdown, Error}, MState}
+            case wm_virtres_handler:upload_job_node_identity(PartMgrNodeId, get_ssh_user_dir()) of
+                ok ->
+                    ?LOG_INFO("SWM worker and node identity uploaded, wait for ssh tunnel for job ~p", [JobId]),
+                    start_swm_tunnel(JobId, ErrMsg, MState);
+                {error, not_ready} ->
+                    ?LOG_DEBUG("Job node is not ready to accept the identity files => try again later"),
+                    Timer = wm_virtres_handler:try_upload_worker_later(),
+                    {next_state, creating, MState#mstate{worker_reupload_timer = Timer}};
+                {error, IdError} ->
+                    ErrorMsg =
+                        lists:flatten(
+                            io_lib:format("Job node identity upload failed: ~p", [IdError])),
+                    ?LOG_ERROR("Job node identity upload failed for job ~p: ~p", [JobId, IdError]),
+                    wm_virtres_handler:update_job([{state, ?JOB_STATE_ERROR}, {state_details, ErrorMsg}], JobId),
+                    gen_statem:cast(self(), start_destroying),
+                    {next_state, destroying, MState#mstate{download_ref = finished, err_msg = ErrorMsg}}
             end;
         {error, not_ready} ->
             ?LOG_DEBUG("New node is not ready to accept the worker file fia sftp => try again later"),
@@ -666,6 +670,21 @@ try_swm_ssh_connection(ConnectToPort, SshClientPid, JobId, StateName, PartMgrNod
             ok;
         {error, _} ->
             not_ready
+    end.
+
+-spec start_swm_tunnel(job_id(), string(), #mstate{}) -> {atom(), atom(), #mstate{}} | {stop, term(), #mstate{}}.
+start_swm_tunnel(JobId, ErrMsg, #mstate{} = MState) ->
+    wm_virtres_handler:update_job([{state_details, "Start secured tunnel"}], JobId, ErrMsg),
+    case wm_ssh_client:start_link() of
+        {ok, SshTunnelClientPid} ->
+            ?LOG_INFO("SSH tunnel client process started, pid: ~p, job: ~p", [SshTunnelClientPid, JobId]),
+            Timer = wm_virtres_handler:wait_for_ssh_connection(ssh_check_swm_port, immediate),
+            {next_state,
+             creating,
+             MState#mstate{ssh_tunnel_conn_timer = Timer, ssh_tunnel_client_pid = SshTunnelClientPid}};
+        {error, Error} ->
+            ?LOG_ERROR("Can't get SSH tunnel client: ~p, job: ~p", [Error, JobId]),
+            {stop, {shutdown, Error}, MState}
     end.
 
 -spec get_ssh_user_dir() -> string().

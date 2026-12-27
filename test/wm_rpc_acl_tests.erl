@@ -122,3 +122,23 @@ classify_uid_with_meck_test() ->
         meck:unload(wm_conf)
     end,
     ok.
+
+-spec check_node_rpc_shapes_test() -> ok.
+check_node_rpc_shapes_test() ->
+    Uid = "node-uid-1",
+    ?assertNot(wm_rpc_acl:check_node_rpc(wm_conf, sync_schema_request, {[], {"127.0.0.1", 10001}}, Uid)),
+    ?assert(wm_rpc_acl:check_node_rpc(wm_core, reload_services, [], Uid)),
+    ?assert(wm_rpc_acl:check_node_rpc(wm_compute, recv, {wm_compute, {checkpoint_now, "job-1"}}, Uid)),
+    ?assert(wm_rpc_acl:check_node_rpc(wm_pinger, recv, {wm_pinger, ping}, Uid)),
+    ?assertNot(wm_rpc_acl:check_node_rpc(wm_conf, sync_schema_request, bad, Uid)),
+    ?assertNot(wm_rpc_acl:check_node_rpc(wm_conf, set, {record}, Uid)),
+    ?assertNot(wm_rpc_acl:check_node_rpc(wm_db, reset_db_request, {"parent", 10001}, unknown)),
+    ok.
+
+-spec check_node_rpc_reset_requires_parent_test() -> ok.
+check_node_rpc_reset_requires_parent_test() ->
+    %% No parent identity is available in this unit process, so a node peer
+    %% must not be allowed to request a DB reset.
+    ?assertNot(wm_rpc_acl:check_node_rpc(wm_db, reset_db_request, {{"127.0.0.1", 10001}}, "child-uid")),
+    ?assertNot(wm_rpc_acl:check_node_rpc(wm_conf, sync_schema_reply, {[], {"127.0.0.1", 10001}}, "child-uid")),
+    ok.
