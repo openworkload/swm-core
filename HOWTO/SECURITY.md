@@ -103,7 +103,7 @@ After mTLS, `wm_session` checks the peer certificate UID and allows only:
 | Peer role | How classified | Allowed RPC targets |
 |-----------|----------------|---------------------|
 | `node` | UID in the node table, or matches the local node cert or `secure/peers/parent-cert.pem` | Mesh `{Module, Fun}` allowlist. Config/DB write verbs are denied. Reset and sync replies require the parent. Sync and reset requests require a child. |
-| `admin` | User with `acl` containing `admin`, or name equals `SWM_ADMIN_USER`, or bootstrap match under `secure/users/*/cert.pem` before the user row exists | `wm_admin` only (`swmctl`) |
+| `admin` | User with `acl` containing `admin`, or name equals `SWM_ADMIN_USER`. A spool user cert is admin only while the user table is empty. | `wm_admin` only (`swmctl`) |
 | `user` | Other user UIDs | None (use the REST `/user` API) |
 | `unknown` | No match | None |
 

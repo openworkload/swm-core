@@ -1,6 +1,7 @@
 -module(wm_rpc_acl_tests).
 
 -include_lib("eunit/include/eunit.hrl").
+-include_lib("public_key/include/public_key.hrl").
 
 -include("../src/lib/wm_entity.hrl").
 
@@ -122,6 +123,67 @@ classify_uid_with_meck_test() ->
         meck:unload(wm_conf)
     end,
     ok.
+
+-spec classify_uid_bootstrap_only_when_user_table_empty_test() -> ok.
+classify_uid_bootstrap_only_when_user_table_empty_test() ->
+    Src = "/opt/swm/spool/secure/users/taras/cert.pem",
+    case filelib:is_regular(Src) of
+        false ->
+            ok;
+        true ->
+            {ok, Bin} = file:read_file(Src),
+            [{'Certificate', Der, _} | _] = public_key:pem_decode(Bin),
+            Cert = public_key:pkix_decode_cert(Der, otp),
+            Uid = wm_cert:get_uid(Cert),
+            Tmp = filename:join(["/tmp", "swm-acl-bootstrap-" ++ integer_to_list(erlang:unique_integer([positive]))]),
+            DestDir = filename:join([Tmp, "secure", "users", "taras"]),
+            ok = filelib:ensure_dir(filename:join(DestDir, "cert.pem")),
+            ok = file:write_file(filename:join(DestDir, "cert.pem"), Bin),
+            OldSpool = os:getenv("SWM_SPOOL"),
+            OldAdmin = os:getenv("SWM_ADMIN_USER"),
+            true = os:putenv("SWM_SPOOL", Tmp),
+            true = os:putenv("SWM_ADMIN_USER", "taras"),
+            meck:new(wm_conf, [passthrough, no_link]),
+            try
+                meck:expect(wm_conf,
+                            select,
+                            fun (node, {id, _}) ->
+                                    {error, not_found};
+                                (user, {id, _}) ->
+                                    {error, not_found};
+                                (user, Fun) when is_function(Fun) ->
+                                    {error, not_found};
+                                (Tab, Key) ->
+                                    meck:passthrough([Tab, Key])
+                            end),
+                ?assertEqual(admin, wm_rpc_acl:classify_uid(Uid)),
+                Existing = wm_entity:set([{id, "other-user"}, {name, "bob"}, {acl, ""}], wm_entity:new(user)),
+                meck:expect(wm_conf,
+                            select,
+                            fun (node, {id, _}) ->
+                                    {error, not_found};
+                                (user, {id, _}) ->
+                                    {error, not_found};
+                                (user, Fun) when is_function(Fun) ->
+                                    {ok, [Existing]};
+                                (Tab, Key) ->
+                                    meck:passthrough([Tab, Key])
+                            end),
+                ?assertEqual(unknown, wm_rpc_acl:classify_uid(Uid))
+            after
+                meck:unload(wm_conf),
+                restore_env("SWM_SPOOL", OldSpool),
+                restore_env("SWM_ADMIN_USER", OldAdmin),
+                _ = file:del_dir_r(Tmp)
+            end
+    end,
+    ok.
+
+-spec restore_env(string(), string() | false) -> true.
+restore_env(Name, false) ->
+    os:unsetenv(Name);
+restore_env(Name, Value) ->
+    os:putenv(Name, Value).
 
 -spec check_node_rpc_shapes_test() -> ok.
 check_node_rpc_shapes_test() ->

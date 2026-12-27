@@ -347,8 +347,36 @@ process_remove(Tab, Name, Args) ->
                  "UNKNOWN"
          end,
     wm_conf:delete(Tab, ID),
+    ok = prune_removed_user(Tab, Name),
     ?LOG_DEBUG("Removed ~p ID: ~p", [Tab, ID]),
     {string, ID}.
+
+-spec prune_removed_user(atom() | binary() | string(), term()) -> ok.
+prune_removed_user(Tab, Name) ->
+    case is_user_tab(Tab) of
+        true ->
+            case wm_cert:remove_user_identity(Name) of
+                ok ->
+                    ok;
+                {error, Reason} ->
+                    %% Keep Reason used when TEST builds expand LOG macros to ok.
+                    _ = Reason,
+                    ?LOG_WARN("Could not remove user certificate for ~p: ~p", [Name, Reason]),
+                    ok
+            end;
+        false ->
+            ok
+    end.
+
+-spec is_user_tab(term()) -> boolean().
+is_user_tab(user) ->
+    true;
+is_user_tab(<<"user">>) ->
+    true;
+is_user_tab("user") ->
+    true;
+is_user_tab(_) ->
+    false.
 
 get_route(From, To) ->
     RouteID = wm_utils:uuid(v4),

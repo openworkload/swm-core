@@ -65,7 +65,7 @@ role_after_profile(node, user) ->
 role_after_profile(Role, _) ->
     Role.
 
-%% @doc Classify a cert UID: node table, user table (+ admin), or on-disk bootstrap.
+%% @doc Classify a cert UID: node table, user table (+ admin), or initial bootstrap.
 -spec classify_uid(string() | unknown) -> rpc_role().
 classify_uid(unknown) ->
     unknown;
@@ -87,9 +87,9 @@ classify_uid(Uid) when is_list(Uid) ->
                         true ->
                             node;
                         false ->
-                            case uid_matches_spool_user_cert(Uid) of
+                            case bootstrap_admin_cert(Uid) of
                                 true ->
-                                    %% Bootstrap: admin user cert on disk before DB row exists.
+                                    %% Initial setup only: no user row exists yet.
                                     admin;
                                 false ->
                                     unknown
@@ -451,6 +451,52 @@ uid_matches_node_cert(Uid) ->
 -spec uid_matches_parent_cert(string()) -> boolean().
 uid_matches_parent_cert(Uid) ->
     parent_cert_uid() =:= Uid.
+
+%% @doc Bootstrap admin only before any user row exists.
+-spec bootstrap_admin_cert(string()) -> boolean().
+bootstrap_admin_cert(Uid) ->
+    user_table_empty() andalso uid_matches_bootstrap_admin_cert(Uid).
+
+-spec user_table_empty() -> boolean().
+user_table_empty() ->
+    try wm_conf:select(user, fun(_) -> true end) of
+        {error, not_found} ->
+            true;
+        [] ->
+            true;
+        {ok, []} ->
+            true;
+        _ ->
+            false
+    catch
+        _:_ ->
+            false
+    end.
+
+%% @doc Match the initial admin cert. Prefer SWM_ADMIN_USER when it is set.
+-spec uid_matches_bootstrap_admin_cert(string()) -> boolean().
+uid_matches_bootstrap_admin_cert(Uid) ->
+    case os:getenv("SWM_ADMIN_USER") of
+        Name when is_list(Name), Name =/= "" ->
+            uid_matches_named_user_cert(Name, Uid);
+        _ ->
+            uid_matches_spool_user_cert(Uid)
+    end.
+
+-spec uid_matches_named_user_cert(string(), string()) -> boolean().
+uid_matches_named_user_cert(Name, Uid) ->
+    case wm_posix_utils:validate_username(Name) of
+        ok ->
+            case spool_dir() of
+                undefined ->
+                    false;
+                Spool ->
+                    Cert = filename:join([Spool, "secure", "users", Name, "cert.pem"]),
+                    cert_file_uid(Cert) =:= Uid
+            end;
+        _ ->
+            false
+    end.
 
 %% @doc Any end-entity under secure/users/<name>/cert.pem with matching UID.
 -spec uid_matches_spool_user_cert(string()) -> boolean().

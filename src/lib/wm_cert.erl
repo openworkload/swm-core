@@ -1,6 +1,6 @@
 -module(wm_cert).
 
--export([create/3, issue_node_cert/3, get_uid/1, profile/1, profile_from_der/1]).
+-export([create/3, issue_node_cert/3, remove_user_identity/1, get_uid/1, profile/1, profile_from_der/1]).
 
 -include_lib("public_key/include/public_key.hrl").
 -include_lib("public_key/include/OTP-PUB-KEY.hrl").
@@ -53,6 +53,31 @@ create(user, UserID, Name) ->
 %% @doc Create ssh host keys - rsa, dsa, ecdsa
 create(host, _, Name) ->
     create_host_key(Name).
+
+%% @doc Delete secure/users/<Name>/ after the user row is removed.
+-spec remove_user_identity(string()) -> ok | {error, term()}.
+remove_user_identity(Name) when is_list(Name) ->
+    case wm_posix_utils:validate_username(Name) of
+        {error, bad_username} = Err ->
+            Err;
+        ok ->
+            case os:getenv(?ENV_SPOOL) of
+                Spool when is_list(Spool), Spool =/= "" ->
+                    Dir = filename:join([Spool, secure_dirname(), users_dirname(), Name]),
+                    case file:del_dir_r(Dir) of
+                        ok ->
+                            ok;
+                        {error, enoent} ->
+                            ok;
+                        {error, Reason} ->
+                            {error, Reason}
+                    end;
+                _ ->
+                    {error, spool_unset}
+            end
+    end;
+remove_user_identity(_) ->
+    {error, bad_username}.
 
 -spec get_uid(term()) -> string().
 get_uid(Cert) ->
