@@ -99,14 +99,14 @@ bootstrap_env(JobMap, Rank) when is_map(JobMap) ->
     %% HPC-X Open MPI 4.x defaults to ess_singleton unless a scheduler schizo
     %% declares direct-launch. FLUX_JOB_ID selects schizo_flux -> ess=pmi so
     %% MPI_Init attaches to swm-pmix and runs the collecting fence.
-    %% PMIX_MCA_psec=none: TCP has no SO_PEERCRED (native auth hangs/fails).
+    %% swm-pmix drops to the job user, so native auth matches the client uid.
     Base =
         [{"PMIX_NAMESPACE", Nspace},
          {"PMIX_RANK", integer_to_list(Rank)},
          {"PMIX_JOB_SIZE", integer_to_list(Size)},
          {"PMIX_LOCAL_SIZE", "1"},
-         {"PMIX_SECURITY_MODE", "none"},
-         {"PMIX_MCA_psec", "none"},
+         {"PMIX_SECURITY_MODE", "native"},
+         {"PMIX_MCA_psec", "native"},
          {"SWM_PMIX_NSPACE", Nspace},
          {"SWM_PMIX_RANK", integer_to_list(Rank)},
          {"OMPI_COMM_WORLD_RANK", integer_to_list(Rank)},
@@ -510,7 +510,7 @@ pmix_port_env(JobId) ->
              {Dir, Old} ->
                  [{"LD_LIBRARY_PATH", Dir ++ ":" ++ Old}]
          end,
-    Psec = [{"PMIX_MCA_psec", "none"}],
+    Psec = [{"PMIX_MCA_psec", "native"}],
     PmixPrefix =
         case filelib:is_dir("/opt/pmix/4.2.9") of
             true ->
@@ -525,86 +525,9 @@ pmix_port_env(JobId) ->
             Name ->
                 [{"SWM_JOB_USER", Name}]
         end,
-    %% Private-netns job containers cannot reach 127.0.0.1 on the host.
-    %% Bind PMIx on a host address those containers can reach.
-    Bind = pmix_bind_env(),
+    %% Multi-node rank containers share the host netns and reach loopback.
+    Bind = [{"PMIX_MCA_ptl_base_if_include", "lo"}],
     [{"SWM_JOB_ID", JobId} | JobUser ++ Psec ++ Bind ++ PmixPrefix ++ Ld].
-
-%% @doc MCA env that binds the PMIx server off host loopback when possible.
--spec pmix_bind_env() -> [{string(), string()}].
-pmix_bind_env() ->
-    case pmix_bind_iface() of
-        {ok, Iface} ->
-            [{"PMIX_MCA_ptl_base_if_include", Iface}];
-        error ->
-            []
-    end.
-
--spec pmix_bind_iface() -> {ok, string()} | error.
-pmix_bind_iface() ->
-    case inet:getifaddrs() of
-        {ok, Ifs} ->
-            pick_pmix_iface(Ifs, undefined, undefined);
-        {error, _} ->
-            error
-    end.
-
--spec pick_pmix_iface([{string(), list()}],
-                      {string(), string()} | undefined,
-                      {string(), string()} | undefined) ->
-                         {ok, string()} | error.
-pick_pmix_iface([], {Iface, _IP}, _Public) ->
-    {ok, Iface};
-pick_pmix_iface([], undefined, {Iface, _IP}) ->
-    {ok, Iface};
-pick_pmix_iface([], undefined, undefined) ->
-    error;
-pick_pmix_iface([{Name, Opts} | Rest], Private, Public) ->
-    case iface_ipv4(Opts) of
-        {ok, IP} ->
-            case is_loopback_ipv4(IP) of
-                true ->
-                    pick_pmix_iface(Rest, Private, Public);
-                false ->
-                    case is_private_ipv4(IP) of
-                        true when Private =:= undefined ->
-                            pick_pmix_iface(Rest, {Name, IP}, Public);
-                        true ->
-                            pick_pmix_iface(Rest, Private, Public);
-                        false when Public =:= undefined ->
-                            pick_pmix_iface(Rest, Private, {Name, IP});
-                        false ->
-                            pick_pmix_iface(Rest, Private, Public)
-                    end
-            end;
-        error ->
-            pick_pmix_iface(Rest, Private, Public)
-    end.
-
--spec iface_ipv4(list()) -> {ok, {integer(), integer(), integer(), integer()}} | error.
-iface_ipv4(Opts) ->
-    case proplists:get_value(addr, Opts) of
-        {A, B, C, D} ->
-            {ok, {A, B, C, D}};
-        _ ->
-            error
-    end.
-
--spec is_loopback_ipv4({integer(), integer(), integer(), integer()}) -> boolean().
-is_loopback_ipv4({127, _, _, _}) ->
-    true;
-is_loopback_ipv4(_) ->
-    false.
-
--spec is_private_ipv4({integer(), integer(), integer(), integer()}) -> boolean().
-is_private_ipv4({10, _, _, _}) ->
-    true;
-is_private_ipv4({192, 168, _, _}) ->
-    true;
-is_private_ipv4({172, B, _, _}) when B >= 16, B =< 31 ->
-    true;
-is_private_ipv4(_) ->
-    false.
 
 -spec wait_pmix_ready(port(), non_neg_integer()) -> {ok, string(), [{string(), string()}]} | {error, term()}.
 wait_pmix_ready(Port, Timeout) ->
@@ -908,12 +831,12 @@ do_start_rank_local(JobId, TaskId, Rank, Cmd, PmixEnv0, JobIn, MState0) ->
                 Fork = fork_env_without_rank(maps:get(JobId, MS2#mstate.fork_envs, [])),
                 Uri = maps:get(JobId, MS2#mstate.server_uris, ""),
                 %% Local fork env must win for URI/tmpdir; rank identity stays from bootstrap.
-                %% Keep psec=none: TCP cannot use native SO_PEERCRED auth.
+                %% Native auth matches the job-user uid of swm-pmix and the rank.
                 EnvMerged0 = apply_rank_env(apply_server_uri(merge_env(PmixEnv0, Fork), Uri), Rank),
                 EnvMerged =
                     lists:foldl(fun({K, V}, Acc) -> lists:keystore(K, 1, Acc, {K, V}) end,
                                 EnvMerged0,
-                                [{"PMIX_SECURITY_MODE", "none"}, {"PMIX_MCA_psec", "none"}]),
+                                [{"PMIX_SECURITY_MODE", "native"}, {"PMIX_MCA_psec", "native"}]),
                 {MS2, EnvMerged}
         end,
     Job0 =

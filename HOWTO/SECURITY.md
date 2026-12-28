@@ -302,7 +302,10 @@ The Porter control socket for `swm-task` is
 
 `swm-pmix` sets `PMIX_SERVER_TMPDIR` to `$SWM_SPOOL/job/<job-id>/pmix`
 (mode `0700`) by default. Override with `SWM_PMIX_TMPDIR` when needed.
-World-writable GDS (`chmod -R a+rwX`) is off unless you set `SWM_PMIX_WORLD_TMP=1`.
+The helper drops to the job user and uses native PMIx auth.
+The listener binds loopback. Multi-node rank containers use the host netns.
+World-writable GDS is off unless you set `SWM_PMIX_WORLD_TMP=1`.
+That opt-in walk stays in process and does not follow symlinks.
 
 ### OpenSSH provisioning
 

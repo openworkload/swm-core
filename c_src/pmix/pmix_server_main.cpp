@@ -7,6 +7,9 @@
 
 #include "wm_safe_file.h"
 
+#include <dirent.h>
+#include <fcntl.h>
+#include <grp.h>
 #include <pmix.h>
 #include <pmix_server.h>
 #include <pwd.h>
@@ -442,13 +445,148 @@ ForkEnv server_fork_env(const std::string &nspace, pmix_rank_t rank) {
   return out;
 }
 
-void chmod_tree_world_rwx(const std::string &path) {
-  // Opt-in only (SWM_PMIX_WORLD_TMP=1). Clients often run as the job user
-  // while swm-pmix is root; shared-memory GDS (ds12/ds21) needs write on
-  // lock files. Default is private 0700 under the job spool -- do not make
-  // host /tmp world-writable.
-  const std::string cmd = "chmod -R a+rwX " + path + " 2>/dev/null";
-  std::system(cmd.c_str());
+bool path_is_safe_abs(const std::string &path) {
+  if (path.empty() || path[0] != '/' || path.find("..") != std::string::npos) {
+    return false;
+  }
+  for (unsigned char c : path) {
+    const bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' ||
+                    c == '_' || c == '/' || c == '-';
+    if (!ok) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Opt-in only (SWM_PMIX_WORLD_TMP=1). Walk the tree in-process and never follow
+// symlinks. Default remains private 0700 under the job spool.
+bool chmod_tree_world_rwx(const std::string &path) {
+  if (!path_is_safe_abs(path)) {
+    return false;
+  }
+  struct stat st {};
+  if (lstat(path.c_str(), &st) != 0) {
+    return false;
+  }
+  if (S_ISLNK(st.st_mode)) {
+    return true;
+  }
+  if (S_ISDIR(st.st_mode)) {
+    const int dfd = open(path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dfd < 0) {
+      return false;
+    }
+    if (fchmod(dfd, 0777) != 0) {
+      close(dfd);
+      return false;
+    }
+    DIR *dir = fdopendir(dfd);
+    if (dir == nullptr) {
+      close(dfd);
+      return false;
+    }
+    bool ok = true;
+    while (dirent *ent = readdir(dir)) {
+      const std::string name(ent->d_name);
+      if (name == "." || name == "..") {
+        continue;
+      }
+      if (!chmod_tree_world_rwx(path + "/" + name)) {
+        ok = false;
+        break;
+      }
+    }
+    closedir(dir);
+    return ok;
+  }
+  if (S_ISREG(st.st_mode)) {
+    const int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+      return false;
+    }
+    const bool ok = fchmod(fd, 0666) == 0;
+    close(fd);
+    return ok;
+  }
+  return true;
+}
+
+// Root helper must become the job user so native PMIx auth matches the client.
+bool drop_to_job_user() {
+  const char *name = std::getenv("SWM_JOB_USER");
+  if (name == nullptr || name[0] == '\0') {
+    if (geteuid() == 0) {
+      std::cerr << "swm-pmix: SWM_JOB_USER is required\n";
+      return false;
+    }
+    return true;
+  }
+  passwd *pw = getpwnam(name);
+  if (pw == nullptr) {
+    std::cerr << "swm-pmix: unknown job user\n";
+    return false;
+  }
+  if (geteuid() != 0) {
+    if (geteuid() != pw->pw_uid) {
+      std::cerr << "swm-pmix: process uid does not match the job user\n";
+      return false;
+    }
+    return true;
+  }
+  if (initgroups(pw->pw_name, pw->pw_gid) != 0 || setgid(pw->pw_gid) != 0 || setuid(pw->pw_uid) != 0) {
+    std::cerr << "swm-pmix: cannot drop to the job user\n";
+    return false;
+  }
+  if (geteuid() != pw->pw_uid || getuid() != pw->pw_uid) {
+    std::cerr << "swm-pmix: privilege drop did not stick\n";
+    return false;
+  }
+  return true;
+}
+
+bool chown_job_path(const std::string &path, uid_t uid, gid_t gid) {
+  if (chown(path.c_str(), uid, gid) != 0) {
+    return false;
+  }
+  return chmod(path.c_str(), 0700) == 0;
+}
+
+// Create the tmpdir as root, then hand it to the job user before the drop.
+bool prepare_job_tmpdir(const std::string &tmpdir, const std::string &job_id) {
+  if (tmpdir.empty() || !path_is_safe_abs(tmpdir)) {
+    return false;
+  }
+  uid_t uid = geteuid();
+  gid_t gid = getegid();
+  if (const char *name = std::getenv("SWM_JOB_USER")) {
+    if (name[0] != '\0') {
+      passwd *pw = getpwnam(name);
+      if (pw == nullptr) {
+        return false;
+      }
+      uid = pw->pw_uid;
+      gid = pw->pw_gid;
+    }
+  }
+  if (!swm::ensure_private_dir(tmpdir, uid, gid)) {
+    return false;
+  }
+  if (geteuid() == 0 && !chown_job_path(tmpdir, uid, gid)) {
+    return false;
+  }
+  const std::string suffix = "/pmix";
+  if (tmpdir.size() > suffix.size() && tmpdir.compare(tmpdir.size() - suffix.size(), suffix.size(), suffix) == 0) {
+    const std::string parent = tmpdir.substr(0, tmpdir.size() - suffix.size());
+    const std::string marker = "/job/" + job_id;
+    if (parent.size() >= marker.size() &&
+        parent.compare(parent.size() - marker.size(), marker.size(), marker) == 0 && geteuid() == 0) {
+      if (!chown_job_path(parent, uid, gid)) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 // Prefer $SWM_SPOOL/job/<id>/pmix; else env override; else private mkdtemp.
@@ -468,13 +606,6 @@ std::string resolve_pmix_tmpdir(const std::string &job_id) {
     return "";
   }
   return std::string(created);
-}
-
-bool ensure_pmix_tmpdir(const std::string &tmpdir) {
-  if (tmpdir.empty()) {
-    return false;
-  }
-  return swm::ensure_private_dir(tmpdir, geteuid(), getegid());
 }
 
 bool pmix_world_tmp_enabled() {
@@ -561,8 +692,18 @@ int main(int argc, char *argv[]) {
     g_nspace = "swm-" + g_job_id;
   }
 
-  // TCP cannot use SO_PEERCRED ("native"); force psec=none before server_init.
-  ::setenv("PMIX_MCA_psec", "none", 0);
+  const std::string tmpdir = resolve_pmix_tmpdir(g_job_id);
+  if (!prepare_job_tmpdir(tmpdir, g_job_id)) {
+    std::cerr << "swm-pmix: cannot create private SERVER_TMPDIR\n";
+    return 1;
+  }
+  // Native auth needs the server and the client to share a uid.
+  if (!drop_to_job_user()) {
+    return 1;
+  }
+  ::setenv("PMIX_MCA_psec", "native", 1);
+  // Rank containers for multi-node jobs share the host netns and reach loopback.
+  ::setenv("PMIX_MCA_ptl_base_if_include", "lo", 1);
 
   pmix_server_module_t module;
   std::memset(&module, 0, sizeof(module));
@@ -575,12 +716,6 @@ int main(int argc, char *argv[]) {
   pmix_info_t *info = nullptr;
   size_t ninfo = 1;
   PMIX_INFO_CREATE(info, ninfo);
-  const std::string tmpdir = resolve_pmix_tmpdir(g_job_id);
-  if (tmpdir.empty() || !ensure_pmix_tmpdir(tmpdir)) {
-    std::cerr << "swm-pmix: cannot create private SERVER_TMPDIR\n";
-    PMIX_INFO_FREE(info, ninfo);
-    return 1;
-  }
   PMIX_INFO_LOAD(&info[0], PMIX_SERVER_TMPDIR, tmpdir.c_str(), PMIX_STRING);
 
   pmix_status_t rc = PMIx_server_init(&module, info, ninfo);
@@ -598,8 +733,8 @@ int main(int argc, char *argv[]) {
   (void)register_clients(g_nspace, {0});
 
   const ForkEnv fork_env = server_fork_env(g_nspace, 0);
-  if (pmix_world_tmp_enabled()) {
-    chmod_tree_world_rwx(tmpdir);
+  if (pmix_world_tmp_enabled() && !chmod_tree_world_rwx(tmpdir)) {
+    std::cerr << "swm-pmix: world tmp chmod failed\n";
   }
   if (fork_env.uri.empty()) {
     std::cerr << "swm-pmix: warning: PMIX_SERVER_URI empty after setup_fork\n";
@@ -697,8 +832,8 @@ int main(int argc, char *argv[]) {
       g_contrib_id.store(static_cast<int>(rank));
       (void)register_clients(g_nspace, {rank});
       const ForkEnv fe = server_fork_env(g_nspace, rank);
-      if (pmix_world_tmp_enabled()) {
-        chmod_tree_world_rwx(tmpdir);
+      if (pmix_world_tmp_enabled() && !chmod_tree_world_rwx(tmpdir)) {
+        std::cerr << "swm-pmix: world tmp chmod failed\n";
       }
       emit_line("OK SETUP_FORK rank=" + std::to_string(rank) + " uri=" + fe.uri);
       for (const auto &kv : fe.vars) {
