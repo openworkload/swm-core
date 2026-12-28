@@ -1052,17 +1052,6 @@ migrate_table_schema(TabName) ->
 -spec do_migrate_table_schema(atom(), [atom()], [atom()]) -> ok | {error, term()}.
 do_migrate_table_schema(TabName, OldFields, NewFields) ->
     ?LOG_INFO("Migrate table ~p schema fields (~p -> ~p)", [TabName, length(OldFields), length(NewFields)]),
-    % #region agent log
-    file:write_file("/home/taras/projects/swm-core/.cursor/debug-566ba5.log",
-                    io_lib:format("{\"sessionId\":\"566ba5\",\"runId\":\"post-fix\",\"hypothesisId\":\"A\",\"location\":\"wm_db:do_migrate_table_schema\",\"message\":\"migrating table\",\"data\":{\"tab\":\"~s\",\"old_n\":~p,\"new_n\":~p,\"old\":~p,\"new\":~p},\"timestamp\":~p}\n",
-                                  [TabName,
-                                   length(OldFields),
-                                   length(NewFields),
-                                   OldFields,
-                                   NewFields,
-                                   erlang:system_time(millisecond)]),
-                    [append]),
-    % #endregion
     DefaultRec = wm_entity:new(TabName),
     Defaults = [{F, wm_entity:get(F, DefaultRec)} || F <- NewFields],
     T = fun(Old) ->
@@ -1079,24 +1068,9 @@ do_migrate_table_schema(TabName, OldFields, NewFields) ->
     case mnesia:transform_table(TabName, T, NewFields, TabName) of
         {atomic, ok} ->
             ?LOG_INFO("Migrated table ~p to new schema", [TabName]),
-            % #region agent log
-            file:write_file("/home/taras/projects/swm-core/.cursor/debug-566ba5.log",
-                            io_lib:format("{\"sessionId\":\"566ba5\",\"runId\":\"post-fix\",\"hypothesisId\":\"A\",\"location\":\"wm_db:do_migrate_table_schema\",\"message\":\"migrate ok\",\"data\":{\"tab\":\"~s\"},\"timestamp\":~p}\n",
-                                          [TabName, erlang:system_time(millisecond)]),
-                            [append]),
-            % #endregion
             ok;
         {aborted, Reason} ->
             ?LOG_ERROR("Failed to migrate table ~p: ~p", [TabName, Reason]),
-            % #region agent log
-            file:write_file("/home/taras/projects/swm-core/.cursor/debug-566ba5.log",
-                            io_lib:format("{\"sessionId\":\"566ba5\",\"runId\":\"post-fix\",\"hypothesisId\":\"A\",\"location\":\"wm_db:do_migrate_table_schema\",\"message\":\"migrate failed\",\"data\":{\"tab\":\"~s\",\"reason\":\"~s\"},\"timestamp\":~p}\n",
-                                          [TabName,
-                                           lists:flatten(
-                                               io_lib:format("~p", [Reason])),
-                                           erlang:system_time(millisecond)]),
-                            [append]),
-            % #endregion
             {error, Reason};
         Error ->
             ?LOG_ERROR("Failed to migrate table ~p: ~p", [TabName, Error]),
