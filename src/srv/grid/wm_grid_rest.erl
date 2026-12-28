@@ -12,11 +12,18 @@
 %% Callbacks
 %% ============================================================================
 
--spec init(term(), term()) -> {cowboy_rest, term(), #mstate{}}.
+-spec init(term(), term()) -> {cowboy_rest, term(), #mstate{}} | {ok, term(), #mstate{}}.
 init(Req, _Opts) ->
     ?LOG_INFO("Load grid manager REST API handler: ~p ~p",
               [cowboy_req:method(Req), maps:get(path, Req, undefined)]),
-    {cowboy_rest, Req, #mstate{}}.
+    case wm_rpc_acl:require_admin(Req) of
+        ok ->
+            {cowboy_rest, Req, #mstate{}};
+        {error, Code, Body} ->
+            Req2 =
+                cowboy_req:reply(Code, #{<<"content-type">> => <<"application/json; charset=utf-8">>}, Body, Req),
+            {ok, Req2, #mstate{}}
+    end.
 
 -spec content_types_provided(term(), #mstate{}) -> {list(), term(), #mstate{}}.
 content_types_provided(Req, MState) ->

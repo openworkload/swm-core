@@ -12,11 +12,18 @@
 %% Callbacks
 %% ============================================================================
 
--spec init(any(), any()) -> {cowboy_rest, any(), #mstate{}}.
+-spec init(any(), any()) -> {cowboy_rest, any(), #mstate{}} | {ok, any(), #mstate{}}.
 init(Req, _Opts) ->
     ?LOG_INFO("Start monitoring REST API handler: ~p ~p",
               [cowboy_req:method(Req), maps:get(path, Req, undefined)]),
-    {cowboy_rest, Req, #mstate{}}.
+    case wm_rpc_acl:require_admin(Req) of
+        ok ->
+            {cowboy_rest, Req, #mstate{}};
+        {error, Code, Body} ->
+            Req2 =
+                cowboy_req:reply(Code, #{<<"content-type">> => <<"application/json; charset=utf-8">>}, Body, Req),
+            {ok, Req2, #mstate{}}
+    end.
 
 -spec content_types_provided(any(), #mstate{}) -> {list(), any(), #mstate{}}.
 content_types_provided(Req, MState) ->

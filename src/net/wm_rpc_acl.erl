@@ -4,7 +4,7 @@
 %% Default deny. Roles: node | admin | user | unknown.
 
 -export([peer_uid/1, peer_profile/1, classify_uid/1, classify_peer/1, role_after_profile/2, allowed/3, check_node_rpc/4,
-         is_admin_acl/1, is_admin_user/1]).
+         is_admin_acl/1, is_admin_user/1, require_admin/1]).
 
 -include("../lib/wm_entity.hrl").
 -include("../lib/wm_log.hrl").
@@ -133,6 +133,34 @@ is_admin_acl(_) ->
 -spec is_admin_user(#user{}) -> boolean().
 is_admin_user(User) ->
     is_admin_acl(wm_entity:get(acl, User)) orelse name_is_env_admin(wm_entity:get(name, User)).
+
+%% @doc Control-plane read (grid topology, mon metrics): registered admin only.
+-spec require_admin(map()) -> ok | {error, 401 | 403, binary()}.
+require_admin(Req) when is_map(Req) ->
+    case peer_user(maps:get(cert, Req, undefined)) of
+        {ok, User} ->
+            case is_admin_user(User) of
+                true ->
+                    ok;
+                false ->
+                    {error, 403, <<"{\"error\":\"forbidden\"}">>}
+            end;
+        {error, _} ->
+            {error, 401, <<"{\"error\":\"unauthorized\"}">>}
+    end.
+
+-spec peer_user(binary() | undefined) -> {ok, #user{}} | {error, term()}.
+peer_user(CertBin) when is_binary(CertBin) ->
+    try
+        Cert = public_key:pkix_decode_cert(CertBin, otp),
+        UserID = wm_cert:get_uid(Cert),
+        wm_conf:select(user, {id, UserID})
+    catch
+        Class:Reason ->
+            {error, {Class, Reason}}
+    end;
+peer_user(_) ->
+    {error, no_cert}.
 
 %% ============================================================================
 %% Allowlists

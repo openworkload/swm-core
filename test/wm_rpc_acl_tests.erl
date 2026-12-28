@@ -87,6 +87,40 @@ is_admin_user_acl_and_env_test() ->
     end,
     ok.
 
+-spec require_admin_rejects_missing_cert_test() -> ok.
+require_admin_rejects_missing_cert_test() ->
+    ?assertEqual({error, 401, <<"{\"error\":\"unauthorized\"}">>}, wm_rpc_acl:require_admin(#{})),
+    ?assertEqual({error, 401, <<"{\"error\":\"unauthorized\"}">>}, wm_rpc_acl:require_admin(#{cert => <<"not-a-cert">>})),
+    ok.
+
+-spec require_admin_allows_only_admin_test() -> ok.
+require_admin_allows_only_admin_test() ->
+    Admin = wm_entity:set([{id, "adm"}, {name, "alice"}, {acl, "admin"}], wm_entity:new(user)),
+    User = wm_entity:set([{id, "usr"}, {name, "bob"}, {acl, ""}], wm_entity:new(user)),
+    meck:new(wm_conf, [passthrough, no_link]),
+    meck:new(public_key, [passthrough, no_link]),
+    meck:new(wm_cert, [passthrough, no_link]),
+    try
+        meck:expect(public_key, pkix_decode_cert, fun(<<"admin-der">>, otp) -> admin; (<<"user-der">>, otp) -> user end),
+        meck:expect(wm_cert, get_uid, fun(admin) -> "adm"; (user) -> "usr" end),
+        meck:expect(wm_conf,
+                    select,
+                    fun (user, {id, "adm"}) ->
+                            {ok, Admin};
+                        (user, {id, "usr"}) ->
+                            {ok, User};
+                        (Tab, Key) ->
+                            meck:passthrough([Tab, Key])
+                    end),
+        ?assertEqual(ok, wm_rpc_acl:require_admin(#{cert => <<"admin-der">>})),
+        ?assertEqual({error, 403, <<"{\"error\":\"forbidden\"}">>}, wm_rpc_acl:require_admin(#{cert => <<"user-der">>}))
+    after
+        meck:unload(wm_cert),
+        meck:unload(public_key),
+        meck:unload(wm_conf)
+    end,
+    ok.
+
 -spec classify_uid_with_meck_test() -> ok.
 classify_uid_with_meck_test() ->
     meck:new(wm_conf, [passthrough, no_link]),
