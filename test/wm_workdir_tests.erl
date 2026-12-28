@@ -34,6 +34,13 @@ validate_workdir_under_home_test() ->
     ?assertEqual({error, unsafe_chars}, wm_workdir:validate_workdir_under_home("/home/u/x;id", "/home/u")),
     ok.
 
+-spec validate_workdir_home_result_fails_closed_test() -> ok.
+validate_workdir_home_result_fails_closed_test() ->
+    ?assertEqual(ok, wm_workdir:validate_workdir_home_result("/home/u/job", {ok, "/home/u"})),
+    ?assertEqual({error, unresolved_home},
+                 wm_workdir:validate_workdir_home_result("/tmp/anywhere", {error, not_found})),
+    ok.
+
 -spec finalize_cmd_args_is_argv_not_shell_test() -> ok.
 finalize_cmd_args_is_argv_not_shell_test() ->
     {ok, Cmd} =

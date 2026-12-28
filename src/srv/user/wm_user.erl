@@ -695,13 +695,7 @@ assert_job_log_paths(Job, User, Spool) ->
 assert_job_workdir(Job, User) ->
     WorkDir = wm_entity:get(workdir, Job),
     Name = wm_entity:get(name, User),
-    case wm_posix_utils:get_user_home(Name) of
-        {ok, Home} ->
-            wm_workdir:validate_workdir_under_home(WorkDir, Home);
-        {error, _} ->
-            %% No OS home: still require a shell-safe absolute path.
-            wm_workdir:validate_workdir(WorkDir)
-    end.
+    wm_workdir:validate_workdir_home_result(WorkDir, wm_posix_utils:get_user_home(Name)).
 
 %% Default workdir: job owner's $HOME (SFTP allowlist includes home).
 -spec default_workdir(#job{}) -> string().

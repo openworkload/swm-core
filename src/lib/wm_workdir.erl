@@ -1,7 +1,7 @@
 %%% @doc Job workdir validation (shell-safe paths under the owner's home).
 -module(wm_workdir).
 
--export([validate_workdir/1, validate_workdir_under_home/2]).
+-export([validate_workdir/1, validate_workdir_under_home/2, validate_workdir_home_result/2]).
 
 %% @doc Absolute path; no ".." segments; only safe path characters (no shell metacharacters).
 -spec validate_workdir(string()) -> ok | {error, empty | not_absolute | parent_segment | unsafe_chars}.
@@ -52,3 +52,19 @@ validate_workdir_under_home(WorkDir, Home) ->
                     end
             end
     end.
+
+%% @doc Confine WorkDir to a resolved home. An unresolved home is rejected.
+-spec validate_workdir_home_result(string(), {ok, string()} | {error, term()}) ->
+                                      ok |
+                                      {error,
+                                       empty
+                                       | not_absolute
+                                       | parent_segment
+                                       | unsafe_chars
+                                       | outside_home
+                                       | bad_home
+                                       | unresolved_home}.
+validate_workdir_home_result(WorkDir, {ok, Home}) ->
+    validate_workdir_under_home(WorkDir, Home);
+validate_workdir_home_result(_WorkDir, {error, _Reason}) ->
+    {error, unresolved_home}.

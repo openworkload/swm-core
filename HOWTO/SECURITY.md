@@ -281,7 +281,8 @@ Clients cannot read or write other paths through SFTP (including
 
 Job workdirs must stay under the job owner's home (default `$HOME`). The
 server rejects workdirs with shell metacharacters, `..` segments, or paths
-outside the owner's home. Container finalize runs the finalize script with an
+outside the owner's home. Submit fails when the owner's OS home cannot be
+resolved. Container finalize runs the finalize script with an
 argv list (no `/bin/sh -c`), so the workdir cannot inject shell commands.
 Job `stdout*` / `stderr*` files default to `$SWM_SPOOL/job/<job-id>/`.
 

@@ -18,6 +18,7 @@
 -define(FOREIGN_ACCOUNT_ID, "acc-other").
 -define(CLUSTER_ID, "cluster-local").
 -define(SPOOL, "/tmp/swm-user-ct-spool").
+-define(USER_HOME, "/tmp/swm-user-ct-spool/home/tester").
 %% Minimal local job script (same directives as priv/examples/jobscripts/local.sh).
 -define(LOCAL_JOB_SCRIPT,
         "#!/bin/sh\n"
@@ -106,6 +107,16 @@ init_per_suite(Config) ->
     ok =
         filelib:ensure_dir(
             filename:join(?SPOOL, "dummy")),
+    ok = filelib:ensure_dir(filename:join(?USER_HOME, "dummy")),
+    %% The fixture user is not an OS account. Workdir checks need a home.
+    meck:new(wm_posix_utils, [no_link, passthrough]),
+    meck:expect(wm_posix_utils,
+                get_user_home,
+                fun (?USER_NAME) ->
+                        {ok, ?USER_HOME};
+                    (Name) ->
+                        meck:passthrough([Name])
+                end),
     Config.
 
 -spec end_per_suite(list()) -> list().
