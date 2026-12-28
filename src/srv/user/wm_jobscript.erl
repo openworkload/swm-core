@@ -5,6 +5,9 @@
 -include("../../lib/wm_entity.hrl").
 -include("../../lib/wm_log.hrl").
 
+%% Counts above this never schedule and can desync the C++ entity decoder.
+-define(MAX_RESOURCE_COUNT, 100000).
+
 %% ============================================================================
 %% API
 %% ============================================================================
@@ -59,6 +62,18 @@ do_parse([Line | T], Job) ->
             do_parse(T, Job)
     end.
 
+-spec resource_count(string(), string()) -> pos_integer().
+resource_count(Name, Raw) ->
+    try list_to_integer(string:trim(Raw)) of
+        N when is_integer(N), N >= 1, N =< ?MAX_RESOURCE_COUNT ->
+            N;
+        N ->
+            erlang:error({invalid_resource_count, Name, N})
+    catch
+        error:badarg ->
+            erlang:error({invalid_resource_count, Name, Raw})
+    end.
+
 -spec add_requested_resource(string(), integer(), string() | integer(), #job{}) -> #job{}.
 add_requested_resource(Name, Count, PropValue, Job) ->
     ResourcesOld = wm_entity:get(request, Job),
@@ -106,9 +121,9 @@ parse_line(Ws, Job) when hd(Ws) == "container-image", length(Ws) > 1 ->
 parse_line(Ws, Job) when hd(Ws) == "flavor", length(Ws) > 1 ->
     add_requested_resource("flavor", lists:flatten(tl(Ws)), Job);
 parse_line(Ws, Job) when hd(Ws) == "gpus", length(Ws) > 1 ->
-    add_requested_resource("gpus", list_to_integer(lists:flatten(tl(Ws))), [], Job);
+    add_requested_resource("gpus", resource_count("gpus", lists:flatten(tl(Ws))), [], Job);
 parse_line(Ws, Job) when hd(Ws) == "nodes", length(Ws) > 1 ->
-    add_requested_resource("node", list_to_integer(lists:flatten(tl(Ws))), [], Job);
+    add_requested_resource("node", resource_count("node", lists:flatten(tl(Ws))), [], Job);
 parse_line(Ws, Job) when hd(Ws) == "account", length(Ws) > 1 ->
     wm_entity:set({account_id, get_account_id(lists:flatten(tl(Ws)))}, Job);
 parse_line(Ws, Job) when hd(Ws) == "name", length(Ws) > 1 ->

@@ -58,5 +58,15 @@ parse_stdio_directives_test() ->
 
 -spec parse_invalid_nodes_returns_error_test() -> ok.
 parse_invalid_nodes_returns_error_test() ->
-    ?assertMatch({error, {error, badarg}}, wm_jobscript:parse("#!/bin/sh\n#SWM nodes nope\necho hi\n")),
+    ?assertMatch({error, {error, {invalid_resource_count, "node", "nope"}}},
+                 wm_jobscript:parse("#!/bin/sh\n#SWM nodes nope\necho hi\n")),
+    ?assertMatch({error, {error, {invalid_resource_count, "node", 0}}},
+                 wm_jobscript:parse("#!/bin/sh\n#SWM nodes 0\necho hi\n")),
+    ?assertMatch({error, {error, {invalid_resource_count, "node", -3}}},
+                 wm_jobscript:parse("#!/bin/sh\n#SWM nodes -3\necho hi\n")),
+    ?assertMatch({error, {error, {invalid_resource_count, "gpus", 100001}}},
+                 wm_jobscript:parse("#!/bin/sh\n#SWM gpus 100001\necho hi\n")),
+    {ok, Job} = wm_jobscript:parse("#!/bin/sh\n#SWM gpus 2\necho hi\n"),
+    Resources = wm_entity:get(request, Job),
+    ?assertMatch(#resource{name = "gpus", count = 2}, lists:keyfind("gpus", 2, Resources)),
     ok.
