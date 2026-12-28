@@ -11,8 +11,10 @@ Requires=network.target remote-fs.target
 # Stop with SIGTERM (KillSignal below), not `swm stop` over distribution.
 #
 # Runs as root so native Porter can initgroups/setuid/setgid and chown job
-# paths. OTP SSH/API ports do not need root. Hardening below limits blast
-# radius; a dedicated User= is a follow-up (see HOWTO/SECURITY.md).
+# paths. Container execution is the default, and Porter still drops privileges
+# for the job process. OTP SSH/API ports do not need root. Hardening below
+# limits blast radius. A dedicated User= needs a Porter helper that can still
+# drop privileges (see HOWTO/SECURITY.md).
 Type=simple
 TimeoutStartSec=120
 TimeoutStopSec=60

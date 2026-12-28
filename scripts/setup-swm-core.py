@@ -534,7 +534,7 @@ def create_cluster_crl(opts: dict[str, str]) -> None:
 
 
 def create_chain_cert(opts: dict[str, str]) -> None:
-    spool = "/opt/swm/spool"
+    spool = opts.get("SWM_SPOOL") or "/opt/swm/spool"
     filenames = [
         os.path.join(spool, "secure/cluster/cert.pem"),
         os.path.join(spool, "secure/grid/cert.pem"),

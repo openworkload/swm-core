@@ -4,6 +4,11 @@
 # Client reads the script file; the server accepts only the request body
 # (the old ?path= query parameter is rejected -- it read server-local files).
 
+if [ -z "${JUPYTERHUB_API_TOKEN:-}" ]; then
+  echo "Set JUPYTERHUB_API_TOKEN before submitting the Jupyter job." >&2
+  exit 1
+fi
+
 JOB_SCRIPT_PATH=$(mktemp --suffix=.swm)
 cat > ${JOB_SCRIPT_PATH} <<EOF
 #!/bin/bash
@@ -12,7 +17,7 @@ cat > ${JOB_SCRIPT_PATH} <<EOF
 #SWM ports 8888/tcp
 # SWM flavor m1.small
 
-export JUPYTERHUB_API_TOKEN=swm
+export JUPYTERHUB_API_TOKEN=$(printf '%q' "${JUPYTERHUB_API_TOKEN}")
 export JUPYTERHUB_CLIENT_ID=oauth-$USER-$(hostname)
 jupyterhub-singleuser --debug
 EOF

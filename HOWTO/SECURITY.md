@@ -312,6 +312,12 @@ That opt-in walk stays in process and does not follow symlinks.
 Cloud VM provisioning still uses host OpenSSH on the provision port (default 22).
 That path is separate from the SWM OTP SSH daemons.
 
+### Debug container
+
+The debug pod grants passwordless sudo and mounts the host Podman socket.
+Keep that pod off shared hosts and off production hosts.
+The release image does not grant passwordless sudo.
+
 ## Operator tasks
 
 ### Set the SSH listen address

@@ -50,9 +50,11 @@ main(_Args) ->
       halt(1)
   end,
 
+  User = gate_cred("SWM_GATE_USER"),
+  Password = gate_cred("SWM_GATE_PASSWORD"),
   Headers = [{<<"Accept">>, <<"application/json">>},
-             {<<"username">>, <<"demo1">>},
-             {<<"password">>, <<"demo1">>}],
+             {<<"username">>, User},
+             {<<"password">>, Password}],
   StreamRef = gun:get(ConnPid, "/openstack/images", Headers),
 
   case gun:await(ConnPid, StreamRef) of
@@ -68,3 +70,15 @@ main(_Args) ->
   end,
 
   gun:close(ConnPid).
+
+gate_cred(Name) ->
+  case os:getenv(Name) of
+    false ->
+      io:format("Set ~s before running validate-gate.escript~n", [Name]),
+      halt(1);
+    "" ->
+      io:format("Set ~s before running validate-gate.escript~n", [Name]),
+      halt(1);
+    Value ->
+      list_to_binary(Value)
+  end.
