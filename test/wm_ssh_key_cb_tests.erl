@@ -26,6 +26,19 @@ pinned_host_key_matches_generated_pub_test() ->
     end,
     ok.
 
+-spec daemon_options_limit_sessions_test() -> ok.
+daemon_options_limit_sessions_test() ->
+    Opts = wm_ssh_key_cb:daemon_options("/tmp/swm-spool-test"),
+    ?assertEqual(32, proplists:get_value(max_sessions, Opts)),
+    ?assertEqual(64, proplists:get_value(max_channels, Opts)),
+    ?assertEqual(86400000, proplists:get_value(idle_time, Opts)),
+    ?assertEqual(30000, proplists:get_value(negotiation_timeout, Opts)),
+    ?assertEqual(30000, proplists:get_value(max_initial_idle_time, Opts)),
+    IP = wm_utils:vnet_listen_ip(),
+    ?assert(is_tuple(IP)),
+    ?assertNotEqual({0, 0, 0, 0}, IP),
+    ok.
+
 -spec client_options_enable_tofu_test() -> ok.
 client_options_enable_tofu_test() ->
     Opts = wm_ssh_key_cb:client_options("/tmp/swm-spool-test", "swm"),

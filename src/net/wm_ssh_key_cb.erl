@@ -31,7 +31,14 @@ daemon_options(Spool) ->
      {shell, disabled},
      {exec, disabled},
      {system_dir, HostDir},
-     {key_cb, {?MODULE, [{spool, normalize_spool(Spool)}]}}].
+     {key_cb, {?MODULE, [{spool, normalize_spool(Spool)}]}},
+     {max_sessions, 32},
+     {max_channels, 64},
+     %% Authenticated job tunnels can sit idle; close them after a day.
+     %% Pre-auth hangs are bounded by max_initial_idle_time.
+     {idle_time, 86400000},
+     {negotiation_timeout, 30000},
+     {max_initial_idle_time, 30000}].
 
 -spec client_options(string()) -> [ssh:client_option()].
 client_options(Spool) ->

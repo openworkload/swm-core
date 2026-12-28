@@ -859,7 +859,7 @@ resolve_listen_ip() ->
     end.
 
 %% Cloud job nodes often have no local global table yet (parent tunnel not up).
-%% SWM_JOB_NODE_ROLE=main|compute => listen on all interfaces for Sky Port SSH.
+%% SWM_JOB_NODE_ROLE=main|compute => listen on the VNet NIC, not every interface.
 -spec default_ssh_listen_ip() -> string().
 default_ssh_listen_ip() ->
     case os:getenv("SWM_JOB_NODE_ROLE") of
@@ -868,7 +868,7 @@ default_ssh_listen_ip() ->
         "" ->
             "127.0.0.1";
         _ ->
-            "0.0.0.0"
+            inet:ntoa(wm_utils:vnet_listen_ip())
     end.
 
 -spec normalize_spool(string()) -> string().

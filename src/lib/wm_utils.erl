@@ -20,6 +20,7 @@
 -export([get_division_manager/3]).
 -export([is_cloud_node/1]).
 -export([is_local_submission_address/1, is_allowed_submission_address/2]).
+-export([vnet_listen_ip/0]).
 
 -include("wm_entity.hrl").
 -include("wm_log.hrl").
@@ -840,6 +841,33 @@ is_cloud_node(#node{remote_id = RemoteId}) ->
                       [openstack, azure, aws, oci, gcp]);
         {error, not_found} ->
             false
+    end.
+
+%% Local address of the default route. Cloud job nodes use this so SSH
+%% listens on the VNet NIC instead of every interface.
+-spec vnet_listen_ip() -> inet:ip_address().
+vnet_listen_ip() ->
+    case gen_udp:open(0, [binary, {active, false}]) of
+        {ok, Sock} ->
+            IP =
+                try
+                    case gen_udp:connect(Sock, {192, 0, 2, 1}, 9) of
+                        ok ->
+                            case inet:sockname(Sock) of
+                                {ok, {Addr, _Port}} when is_tuple(Addr), Addr =/= {0, 0, 0, 0} ->
+                                    Addr;
+                                _ ->
+                                    {127, 0, 0, 1}
+                            end;
+                        {error, _} ->
+                            {127, 0, 0, 1}
+                    end
+                after
+                    gen_udp:close(Sock)
+                end,
+            IP;
+        {error, _} ->
+            {127, 0, 0, 1}
     end.
 
 -spec is_local_submission_address(string() | not_found) -> boolean().
