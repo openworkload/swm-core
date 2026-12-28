@@ -59,8 +59,8 @@ finalize_cmd_args_rejects_injection_workdir_test() ->
 
 -spec jobscript_rejects_unsafe_workdir_test() -> ok.
 jobscript_rejects_unsafe_workdir_test() ->
-    Job = wm_jobscript:parse("#!/bin/sh\n#SWM workdir /tmp/x;id\necho hi\n"),
+    {ok, Job} = wm_jobscript:parse("#!/bin/sh\n#SWM workdir /tmp/x;id\necho hi\n"),
     ?assertEqual("", wm_entity:get(workdir, Job)),
-    JobOk = wm_jobscript:parse("#!/bin/sh\n#SWM workdir /home/alice/job\necho hi\n"),
+    {ok, JobOk} = wm_jobscript:parse("#!/bin/sh\n#SWM workdir /home/alice/job\necho hi\n"),
     ?assertEqual("/home/alice/job", wm_entity:get(workdir, JobOk)),
     ok.

@@ -500,8 +500,12 @@ do_submit_jobscript(JobScriptPath, JobScriptContent, CertBin, IpStr) ->
             {Error, ?HTTP_CODE_BAD_REQUEST};
         {ok, Username} ->
             Args = {submit, JobScriptContent, JobScriptPath, Username, IpStr},
-            {string, Result} = gen_server:call(wm_user, Args, user_call_timeout()),
-            {Result, ?HTTP_CODE_OK}
+            case gen_server:call(wm_user, Args, user_call_timeout()) of
+                {string, Result} ->
+                    {Result, ?HTTP_CODE_OK};
+                {error, bad_request, Msg} ->
+                    {Msg, ?HTTP_CODE_BAD_REQUEST}
+            end
     end.
 
 -spec user_call_timeout() -> pos_integer().

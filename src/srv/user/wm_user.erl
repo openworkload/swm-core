@@ -166,60 +166,12 @@ handle_request(submit, Args, #mstate{spool = Spool}) ->
             % TODO verify user credentials using provided certificate
             JobId = wm_utils:uuid(v4),
             Cluster = wm_topology:get_subdiv(cluster),
-            Job1 = wm_jobscript:parse(JobScriptContent),
-            Job2 = wm_jobscript:ensure_submission_address(IpStr, Job1),
-            Job3 =
-                wm_entity:set([{cluster_id, wm_entity:get(id, Cluster)},
-                               {state, ?JOB_STATE_QUEUED},
-                               {state_details, "Submitted"},
-                               {execution_path, Filename},
-                               {script_content, JobScriptContent},
-                               {user_id, wm_entity:get(id, User)},
-                               {id, JobId},
-                               {submit_time, wm_utils:now_iso8601(without_ms)},
-                               {duration, 3600}],
-                              Job2),
-            Job4 = set_defaults(Job3, Spool),
-            case assert_job_workdir(Job4, User) of
+            case wm_jobscript:parse(JobScriptContent) of
                 {error, Reason} ->
-                    ?LOG_ERROR("Job submit rejected: invalid workdir (~p)", [Reason]),
-                    {string, io_lib:format("Invalid workdir: ~p", [Reason])};
-                ok ->
-                    case assert_job_input_files(Job4, User) of
-                        {error, Reason} ->
-                            ?LOG_ERROR("Job submit rejected: invalid input-files (~p)", [Reason]),
-                            {string, io_lib:format("Invalid input-files: ~p", [Reason])};
-                        {ok, Job4a} ->
-                            case assert_job_log_paths(Job4a, User, Spool) of
-                                {error, Reason} ->
-                                    ?LOG_ERROR("Job submit rejected: invalid stdout/stderr (~p)", [Reason]),
-                                    {string, io_lib:format("Invalid stdout/stderr: ~p", [Reason])};
-                                {ok, Job4c} ->
-                                    case assert_submission_address(Job4c, IpStr) of
-                                        {error, invalid_submission_address} ->
-                                            ?LOG_ERROR("Job submit rejected: invalid submission-address (~p)",
-                                                       [wm_resource_utils:get_submission_address(
-                                                            wm_entity:get(request, Job4c))]),
-                                            {string, "Invalid submission-address"};
-                                        ok ->
-                                            case assert_account_member(Job4c, User) of
-                                                {error, not_found} ->
-                                                    ?LOG_ERROR("Job submit rejected: unknown account (~p)",
-                                                               [wm_entity:get(account_id, Job4c)]),
-                                                    {string, "Unknown account"};
-                                                {error, forbidden} ->
-                                                    ?LOG_ERROR("Job submit rejected: not a member of account (~p)",
-                                                               [wm_entity:get(account_id, Job4c)]),
-                                                    {string, "Not a member of the requested account"};
-                                                {ok, Job4b} ->
-                                                    Job5 = ensure_request_is_full(Job4b),
-                                                    1 = wm_conf:update(Job5),
-                                                    wm_scheduler:force_schedule(),
-                                                    {string, JobId}
-                                            end
-                                    end
-                            end
-                    end
+                    ?LOG_ERROR("Job submit rejected: invalid job script (~p)", [Reason]),
+                    {error, bad_request, lists:flatten(io_lib:format("Invalid job script: ~p", [Reason]))};
+                {ok, Job1} ->
+                    submit_parsed_job(Job1, JobId, Cluster, Filename, JobScriptContent, User, IpStr, Spool)
             end
     end;
 handle_request(requeue, {[JobId], UserId}, _) ->
@@ -317,6 +269,64 @@ handle_request(show, {[JobId], UserId}, _) ->
             [Job];
         {error, _} = Error ->
             Error
+    end.
+
+-spec submit_parsed_job(#job{}, job_id(), tuple(), string(), string() | binary(), #user{}, string(), string()) ->
+                           {string, string()} | {error, bad_request, string()} | {string, iodata()}.
+submit_parsed_job(Job1, JobId, Cluster, Filename, JobScriptContent, User, IpStr, Spool) ->
+    Job2 = wm_jobscript:ensure_submission_address(IpStr, Job1),
+    Job3 =
+        wm_entity:set([{cluster_id, wm_entity:get(id, Cluster)},
+                       {state, ?JOB_STATE_QUEUED},
+                       {state_details, "Submitted"},
+                       {execution_path, Filename},
+                       {script_content, JobScriptContent},
+                       {user_id, wm_entity:get(id, User)},
+                       {id, JobId},
+                       {submit_time, wm_utils:now_iso8601(without_ms)},
+                       {duration, 3600}],
+                      Job2),
+    Job4 = set_defaults(Job3, Spool),
+    case assert_job_workdir(Job4, User) of
+        {error, Reason} ->
+            ?LOG_ERROR("Job submit rejected: invalid workdir (~p)", [Reason]),
+            {string, io_lib:format("Invalid workdir: ~p", [Reason])};
+        ok ->
+            case assert_job_input_files(Job4, User) of
+                {error, Reason} ->
+                    ?LOG_ERROR("Job submit rejected: invalid input-files (~p)", [Reason]),
+                    {string, io_lib:format("Invalid input-files: ~p", [Reason])};
+                {ok, Job4a} ->
+                    case assert_job_log_paths(Job4a, User, Spool) of
+                        {error, Reason} ->
+                            ?LOG_ERROR("Job submit rejected: invalid stdout/stderr (~p)", [Reason]),
+                            {string, io_lib:format("Invalid stdout/stderr: ~p", [Reason])};
+                        {ok, Job4c} ->
+                            case assert_submission_address(Job4c, IpStr) of
+                                {error, invalid_submission_address} ->
+                                    ?LOG_ERROR("Job submit rejected: invalid submission-address (~p)",
+                                               [wm_resource_utils:get_submission_address(
+                                                    wm_entity:get(request, Job4c))]),
+                                    {string, "Invalid submission-address"};
+                                ok ->
+                                    case assert_account_member(Job4c, User) of
+                                        {error, not_found} ->
+                                            ?LOG_ERROR("Job submit rejected: unknown account (~p)",
+                                                       [wm_entity:get(account_id, Job4c)]),
+                                            {string, "Unknown account"};
+                                        {error, forbidden} ->
+                                            ?LOG_ERROR("Job submit rejected: not a member of account (~p)",
+                                                       [wm_entity:get(account_id, Job4c)]),
+                                            {string, "Not a member of the requested account"};
+                                        {ok, Job4b} ->
+                                            Job5 = ensure_request_is_full(Job4b),
+                                            1 = wm_conf:update(Job5),
+                                            wm_scheduler:force_schedule(),
+                                            {string, JobId}
+                                    end
+                            end
+                    end
+            end
     end.
 
 -spec ensure_request_is_full(#job{}) -> #job{}.

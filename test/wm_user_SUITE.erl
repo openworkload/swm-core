@@ -208,7 +208,7 @@ end_per_testcase(_, Config) ->
 
 -spec parse_local_jobscript(list()) -> ok.
 parse_local_jobscript(_Config) ->
-    Job = wm_jobscript:parse(?LOCAL_JOB_SCRIPT),
+    {ok, Job} = wm_jobscript:parse(?LOCAL_JOB_SCRIPT),
     ?assertEqual("Local Container Job", wm_entity:get(name, Job)),
     ?assertEqual(?ACCOUNT_ID, wm_entity:get(account_id, Job)),
     Request = wm_entity:get(request, Job),

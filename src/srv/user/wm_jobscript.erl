@@ -9,15 +9,21 @@
 %% API
 %% ============================================================================
 
--spec parse(string()) -> #job{}.
+-spec parse(string() | binary()) -> {ok, #job{}} | {error, term()}.
 parse(JobScriptContent) when is_binary(JobScriptContent) ->
     parse(binary_to_list(JobScriptContent));
 parse(JobScriptContent) when is_list(JobScriptContent) ->
-    Lines = string:tokens(JobScriptContent, "\n"),
-    Job1 = wm_entity:new(job),
-    Job2 = do_parse(Lines, Job1),
-    ?LOG_DEBUG("Parsed job id=~p lines=~p", [wm_entity:get(id, Job2), length(Lines)]),
-    Job2.
+    try
+        Lines = string:tokens(JobScriptContent, "\n"),
+        Job1 = wm_entity:new(job),
+        Job2 = do_parse(Lines, Job1),
+        ?LOG_DEBUG("Parsed job id=~p lines=~p", [wm_entity:get(id, Job2), length(Lines)]),
+        {ok, Job2}
+    catch
+        Class:Reason ->
+            ?LOG_ERROR("Job script parse failed: ~p:~p", [Class, Reason]),
+            {error, {Class, Reason}}
+    end.
 
 -spec ensure_submission_address(string(), #job{}) -> #job{}.
 ensure_submission_address(DefaultSubmissionAddress, Job) ->
@@ -110,11 +116,11 @@ parse_line(Ws, Job) when hd(Ws) == "name", length(Ws) > 1 ->
 parse_line(Ws, Job) when hd(Ws) == "comment", length(Ws) > 1 ->
     wm_entity:set({comment, lists:flatten(tl(Ws))}, Job);
 parse_line(Ws, Job) when hd(Ws) == "stdin", length(Ws) > 1 ->
-    wm_entity:set({stdin, lists:flatten(tl(Ws))}, Job);
+    wm_entity:set({job_stdin, lists:flatten(tl(Ws))}, Job);
 parse_line(Ws, Job) when hd(Ws) == "stdout", length(Ws) > 1 ->
-    wm_entity:set({stdout, lists:flatten(tl(Ws))}, Job);
+    wm_entity:set({job_stdout, lists:flatten(tl(Ws))}, Job);
 parse_line(Ws, Job) when hd(Ws) == "stderr", length(Ws) > 1 ->
-    wm_entity:set({stderr, lists:flatten(tl(Ws))}, Job);
+    wm_entity:set({job_stderr, lists:flatten(tl(Ws))}, Job);
 parse_line(Ws, Job) when hd(Ws) == "workdir", length(Ws) > 1 ->
     Raw = lists:flatten(
               filename:absname(tl(Ws))),
