@@ -3,7 +3,7 @@
 
 SWM_ROOT=/opt/swm
 SIM_CONFIG="/tmp/swm/priv/setup/dev1.config"
-TEST_JOB=/tmp/swm.job
+TEST_JOB=$(mktemp "${TMPDIR:-/tmp}/swm.job.XXXXXX")
 FAILED=1
 TOTAL_ATTEMPTS=24
 WAIT_SECONDS=5

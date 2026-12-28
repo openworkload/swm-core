@@ -41,13 +41,13 @@ import shutil
 import socket
 import sys
 import tarfile
+import tempfile
 import time
 import uuid
 from subprocess import PIPE, Popen, check_call
 
 PRODUCT = "swm"
 SERVICES_DIR = "/lib/systemd/system"
-LOG_FILE = "/tmp/swm-setup.log"
 LOG = logging.getLogger("cm-scale")
 # Public trust only under secure/cluster in the worker archive (no CA private key).
 WORKER_CLUSTER_PUBLIC_FILES = ("cert.pem", "ca-chain-cert.pem", "crl.pem")
@@ -60,11 +60,34 @@ WORKER_HOST_KEY_PREFIX = "secure/host/ssh_host_"
 SWM_VERSION_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+def setup_log_path(opts) -> str:
+    spool = ""
+    if isinstance(opts, dict):
+        spool = opts.get("SWM_SPOOL") or ""
+    if not spool:
+        spool = os.environ.get("SWM_SPOOL", "")
+    if spool:
+        log_dir = os.path.join(spool, "log")
+        try:
+            os.makedirs(log_dir, mode=0o700, exist_ok=True)
+            path = os.path.join(log_dir, "setup.log")
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+            os.close(fd)
+            os.chmod(path, 0o600)
+            return path
+        except OSError:
+            pass
+    fd, path = tempfile.mkstemp(prefix="swm-setup-", suffix=".log")
+    os.close(fd)
+    os.chmod(path, 0o600)
+    return path
+
+
 def setup_logger(opts):
     global LOG
     for hdlr in LOG.handlers[:]:
         LOG.removeHandler(hdlr)
-    fh = logging.FileHandler(LOG_FILE)
+    fh = logging.FileHandler(setup_log_path(opts))
     fmr = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
     fh.setFormatter(fmr)
     LOG.addHandler(fh)

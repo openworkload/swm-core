@@ -15,8 +15,9 @@
 
 set -eu
 
-LOG=/tmp/swm-container-finalize.log
 PROGRAM_NAME=$0
+LOG=$(mktemp "${TMPDIR:-/tmp}/swm-container-finalize.XXXXXX") || exit 1
+chmod 600 "$LOG"
 
 ts() { date -u +"%Y-%m-%dT%H:%M:%SZ"; }
 
@@ -33,6 +34,12 @@ USER_GID=$3
 HOST_IP=$4
 WORK_DIR=$5
 LOG_DIR=${6:-}
+if [ -n "${LOG_DIR}" ]; then
+    mkdir -p "${LOG_DIR}"
+    LOG="${LOG_DIR}/finalize.log"
+    : >> "$LOG"
+    chmod 600 "$LOG" || true
+fi
 
 {
     echo
