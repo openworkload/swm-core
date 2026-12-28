@@ -6,7 +6,14 @@ CFLAGS=-I${_KERL_ACTIVE_DIR}/usr/include\
        -Wall\
        -Wextra\
        -Wconversion\
+       -Wformat\
+       -Wformat-security\
+       -O2\
        -g\
+       -fstack-protector-strong\
+       -U_FORTIFY_SOURCE\
+       -D_FORTIFY_SOURCE=2\
+       -fPIE\
        -std=c++17\
        -MMD\
        -MP

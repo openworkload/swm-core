@@ -217,7 +217,7 @@ void complete_fence(uint64_t id, pmix_status_t status, std::vector<char> &&blob)
   pending.cbfunc(status, buf, blob.size(), pending.cbdata, release_fence_buf, buf);
 }
 
-pmix_status_t dmodex(const pmix_proc_t * /*proc*/,
+[[maybe_unused]] pmix_status_t dmodex(const pmix_proc_t * /*proc*/,
                      const pmix_info_t /*info*/[],
                      size_t /*ninfo*/,
                      pmix_modex_cbfunc_t cbfunc,

@@ -14,7 +14,16 @@ CFLAGS=-I${_KERL_ACTIVE_DIR}/usr/include\
        -I${PMIX_INCLUDE}\
        -Werror\
        -pedantic\
+       -Wall\
+       -Wextra\
+       -Wformat\
+       -Wformat-security\
+       -O2\
        -g\
+       -fstack-protector-strong\
+       -U_FORTIFY_SOURCE\
+       -D_FORTIFY_SOURCE=2\
+       -fPIE\
        -std=c++17\
        -Wno-deprecated-declarations
 # Private lib next to the release bin/ so workers need no system libpmix.
@@ -22,6 +31,9 @@ CFLAGS=-I${_KERL_ACTIVE_DIR}/usr/include\
 LDFLAGS=-L${_KERL_ACTIVE_DIR}/usr/lib\
         -L${PMIX_LIBDIR}\
         -L${PMIX_SO_DIR}\
+        -pie\
+        -Wl,-z,relro\
+        -Wl,-z,now\
         -Wl,--disable-new-dtags\
         -Wl,-rpath,'$$ORIGIN/../lib'
 LIBS=-lpmix\
@@ -45,9 +57,12 @@ lib:
 
 $(TARGET): lib $(OBJS) $(SAFE_FILE_OBJ)
 	$(CC) -o $@ $(OBJS) $(SAFE_FILE_OBJ) $(LDFLAGS) $(LIBS)
+	objcopy --only-keep-debug $@ $@.debug
+	strip --strip-debug $@
+	objcopy --add-gnu-debuglink=$@.debug $@
 
 $(BUNDLED_LIB):
 	cp -L "$(PMIX_SO_DIR)/libpmix.so.2" "$(BUNDLED_LIB)"
 
 clean:
-	rm -f ./*.o $(TARGET) $(BUNDLED_LIB)
+	rm -f ./*.o $(TARGET) $(TARGET).debug $(BUNDLED_LIB)

@@ -1,3 +1,4 @@
 swm-porter
 *.o
+*.debug
 *.d

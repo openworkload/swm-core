@@ -1,2 +1,3 @@
 swm-task
 *.o
+*.debug

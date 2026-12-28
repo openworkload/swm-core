@@ -1,4 +1,5 @@
 swm-pmix
 libpmix.so.2
 *.o
+*.debug
 uri_probe

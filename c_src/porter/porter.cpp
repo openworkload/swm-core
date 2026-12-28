@@ -56,7 +56,10 @@ void set_workdir(passwd *pw, SwmJob &job) {
   if (workdir.empty()) {
     workdir = pw->pw_dir;
   }
-  chdir(workdir.c_str());
+  if (chdir(workdir.c_str()) != 0) {
+    swm_loge("chdir(%s) failed: %s", workdir.c_str(), std::strerror(errno));
+    exit(EXIT_SYSTEM_ERROR);
+  }
 
   // Validate current working directory
   char cwd[PATH_MAX];
