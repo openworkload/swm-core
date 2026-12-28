@@ -560,6 +560,7 @@ def install_admin_cert(opts: dict[str, str]) -> None:
     src_dir = os.path.join(opts["SWM_SPOOL"], "secure", "users", opts["SWM_ADMIN_USER"])
     dst_dir = os.path.join(home, ".swm")
     make_dirs(dst_dir)
+    os.chmod(dst_dir, 0o700)
 
     for file in ["cert.pem", "key.pem"]:
         src = os.path.join(src_dir, file)
@@ -575,6 +576,8 @@ def install_admin_cert(opts: dict[str, str]) -> None:
 
         try:
             shutil.copyfile(src, dst, follow_symlinks=True)
+            mode = 0o600 if file == "key.pem" else 0o644
+            os.chmod(dst, mode)
         except IOError as e:
             LOG.error("Cannot copy %s -> %s: %s" % (src, dst, e))
             sys.exit(1)
