@@ -3,6 +3,7 @@
 -behaviour(gen_server).
 
 -export([start_link/1, get_address/0]).
+-export([tunnel_options/0, direct_tcpip_allowed/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -include("../lib/wm_log.hrl").
@@ -53,7 +54,7 @@ init(Args) ->
     Spool = MState#mstate.spool,
     ListenPort = wm_conf:g(ssh_daemon_listen_port, {?DEFAULT_SSH_DAEMON_PORT, integer}),
     ListenIP = resolve_listen_ip(),
-    Options = [{tcpip_tunnel_out, true}, {failfun, fun failfun/2} | wm_ssh_key_cb:daemon_options(Spool)],
+    Options = [{failfun, fun failfun/2} | tunnel_options() ++ wm_ssh_key_cb:daemon_options(Spool)],
     case spawn_ssh_daemon(ListenIP, ListenPort, Options) of
         {Pid, BoundIP, BoundPort} ->
             ?LOG_INFO("SSH tunnel server has been started on ~p:~p", [BoundIP, BoundPort]),
@@ -91,6 +92,17 @@ code_change(_OldVsn, MState, _Extra) ->
 %% ============================================================================
 %% Implementation functions
 %% ============================================================================
+
+%% Reverse tunnels (tcpip_tunnel_out) let the control plane publish job ports.
+%% direct-tcpip (tcpip_tunnel_in) would let a client ask this daemon to connect
+%% to an arbitrary host. That outbound proxy stays closed.
+-spec tunnel_options() -> [term()].
+tunnel_options() ->
+    [{tcpip_tunnel_out, true}, {tcpip_tunnel_in, fun direct_tcpip_allowed/2}].
+
+-spec direct_tcpip_allowed(string(), inet:port_number()) -> false.
+direct_tcpip_allowed(_Host, _Port) ->
+    false.
 
 -spec parse_args(list(), #mstate{}) -> #mstate{}.
 parse_args([], MState) ->

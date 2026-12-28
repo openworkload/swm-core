@@ -3,7 +3,7 @@
 -behaviour(gen_server).
 
 -export([start_link/0, connect/5, connect/6, disconnect/1, make_tunnel/5]).
--export([password_options/3]).
+-export([password_options/3, tunnel_endpoint_allowed/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3, format_status/1]).
 
 -include("../lib/wm_log.hrl").
@@ -197,7 +197,43 @@ do_connect_password(Host, Port, Username, Password, UserDir, #mstate{} = MState)
                         {ok, inet:port_number()} | {error, term()}.
 do_make_tunnel(ListenHost, ListenPort, ConnectToHost, ConnectToPort, #mstate{connection = Connection}) ->
     ?LOG_DEBUG("Open ssh tunnel: ~p:~p <=> ~p:~p", [ListenHost, ListenPort, ConnectToHost, ConnectToPort]),
-    ssh:tcpip_tunnel_from_server(Connection, ListenHost, ListenPort, ConnectToHost, ConnectToPort, ?TCPIP_CONN_TIMEOUT).
+    case {tunnel_endpoint_allowed(ListenHost), tunnel_endpoint_allowed(ConnectToHost)} of
+        {true, true} ->
+            ssh:tcpip_tunnel_from_server(Connection,
+                                         ListenHost,
+                                         ListenPort,
+                                         ConnectToHost,
+                                         ConnectToPort,
+                                         ?TCPIP_CONN_TIMEOUT);
+        _ ->
+            ?LOG_ERROR("Refuse SSH tunnel ~p:~p <=> ~p:~p", [ListenHost, ListenPort, ConnectToHost, ConnectToPort]),
+            {error, tunnel_target_denied}
+    end.
+
+%% Reverse-tunnel ends stay on loopback. The daemon listens there and the
+%% control plane connects there. Non-local targets are refused.
+-spec tunnel_endpoint_allowed(inet:ip_address() | string() | atom()) -> boolean().
+tunnel_endpoint_allowed(localhost) ->
+    true;
+tunnel_endpoint_allowed("localhost") ->
+    true;
+tunnel_endpoint_allowed("127.0.0.1") ->
+    true;
+tunnel_endpoint_allowed("::1") ->
+    true;
+tunnel_endpoint_allowed({127, 0, 0, 1}) ->
+    true;
+tunnel_endpoint_allowed({0, 0, 0, 0, 0, 0, 0, 1}) ->
+    true;
+tunnel_endpoint_allowed(Host) when is_list(Host) ->
+    case inet:parse_address(Host) of
+        {ok, IP} ->
+            tunnel_endpoint_allowed(IP);
+        {error, _} ->
+            false
+    end;
+tunnel_endpoint_allowed(_) ->
+    false.
 
 -spec do_close_connection(#mstate{}) -> ok | {error, term()}.
 do_close_connection(#mstate{connection = Connection}) ->

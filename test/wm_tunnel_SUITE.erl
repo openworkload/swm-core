@@ -1,7 +1,7 @@
 -module(wm_tunnel_SUITE).
 
 -export([suite/0, all/0, groups/0, init_per_suite/1, end_per_suite/1]).
--export([one_server_two_clients/1, password_auth_rejected/1, foreign_key_rejected/1]).
+-export([one_server_two_clients/1, password_auth_rejected/1, foreign_key_rejected/1, direct_tcpip_rejected/1]).
 
 -include_lib("common_test/include/ct.hrl").
 -include_lib("eunit/include/eunit.hrl").
@@ -22,7 +22,7 @@ all() ->
 
 -spec groups() -> list().
 groups() ->
-    [{common, [], [one_server_two_clients, password_auth_rejected, foreign_key_rejected]}].
+    [{common, [], [one_server_two_clients, password_auth_rejected, foreign_key_rejected, direct_tcpip_rejected]}].
 
 -spec init_per_suite(list()) -> list().
 init_per_suite(Config) ->
@@ -121,6 +121,32 @@ foreign_key_rejected(Config) ->
          {silently_accept_hosts, true},
          {user_interaction, false}],
     ?assertMatch({error, _}, ssh:connect(RemoteHost, RemotePort, Opts, 5000)),
+    gen_server:stop(ServerModulePid),
+    ok.
+
+-spec direct_tcpip_rejected(list()) -> ok.
+direct_tcpip_rejected(_Config) ->
+    ?assertEqual(false, wm_ssh_server:direct_tcpip_allowed("10.1.2.3", 22)),
+    ?assertEqual(false, wm_ssh_server:direct_tcpip_allowed("127.0.0.1", 10001)),
+    InOpt = proplists:get_value(tcpip_tunnel_in, wm_ssh_server:tunnel_options()),
+    ?assert(is_function(InOpt, 2)),
+    ?assertEqual(false, InOpt("10.1.2.3", 443)),
+    Args = [{spool, ?SPOOL}],
+    {ok, ServerModulePid} = wm_ssh_server:start_link(Args),
+    {ok, RemoteHost, RemotePort} = wm_ssh_server:get_address(),
+    Opts = wm_ssh_key_cb:client_options(?SPOOL, "swm"),
+    {ok, Conn} = ssh:connect(RemoteHost, RemotePort, Opts, 5000),
+    {ok, Listen} = gen_tcp:listen(0, [{active, false}, {ip, {127, 0, 0, 1}}]),
+    {ok, {_H, TargetPort}} = inet:sockname(Listen),
+    %% The call only starts a local listener. The daemon is asked to connect
+    %% when a client uses that listener. A denied direct-tcpip never reaches
+    %% the target socket.
+    {ok, LocalPort} = ssh:tcpip_tunnel_to_server(Conn, "127.0.0.1", 0, "127.0.0.1", TargetPort, 5000),
+    {ok, Client} = gen_tcp:connect({127, 0, 0, 1}, LocalPort, [{active, false}]),
+    ?assertMatch({error, timeout}, gen_tcp:accept(Listen, 1000)),
+    ok = gen_tcp:close(Client),
+    ok = gen_tcp:close(Listen),
+    ok = ssh:close(Conn),
     gen_server:stop(ServerModulePid),
     ok.
 
