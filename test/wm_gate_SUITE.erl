@@ -215,7 +215,7 @@ get_partition(_Config) ->
 -spec create_partition(list()) -> atom().
 create_partition(_Config) ->
     Options =
-        #{part_name => "stack42",
+        #{part_name => "swm-40565124",
           flavor_name => "flavor1",
           image_name => "ubuntu24.04",
           tenant_name => "dude",
