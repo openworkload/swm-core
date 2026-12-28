@@ -327,14 +327,14 @@ create_host_key(Name) ->
     SecureDir = filename:join([SpoolDir, secure_dirname()]),
     KeysDir = filename:join([SecureDir, Name]),
     RSAKey = filename:join([KeysDir, "ssh_host_rsa_key"]),
-    DSAKey = filename:join([KeysDir, "ssh_host_dsa_key"]),
     ECDSAKey = filename:join([KeysDir, "ssh_host_ecdsa_key"]),
+    ED25519Key = filename:join([KeysDir, "ssh_host_ed25519_key"]),
     case filelib:ensure_dir(KeysDir) of
         ok ->
             create_dirs(SecureDir, [Name]),
             generate_host_key(KeysDir, ?SSH_KEYGEN, "rsa", RSAKey),
-            generate_host_key(KeysDir, ?SSH_KEYGEN, "dsa", DSAKey),
-            generate_host_key(KeysDir, ?SSH_KEYGEN, "ecdsa", ECDSAKey);
+            generate_host_key(KeysDir, ?SSH_KEYGEN, "ecdsa", ECDSAKey),
+            generate_host_key(KeysDir, ?SSH_KEYGEN, "ed25519", ED25519Key);
         {error, eacces} ->
             io:format(standard_error, "No access to ~p~n", [KeysDir])
     end.
@@ -531,7 +531,14 @@ generate_host_key(KeysDir, SSHKeygenCmd, Alg, KeyFile) ->
     _ = file:delete(KeyFile),
     _ = file:delete(KeyFile ++ ".pub"),
     Env = [{"ROOTDIR", KeysDir}],
-    cmd(SSHKeygenCmd, ["-t", Alg, "-f", KeyFile, "-N", "", "-q"], Env).
+    Args =
+        case Alg of
+            "rsa" ->
+                ["-t", "rsa", "-b", "3072", "-f", KeyFile, "-N", "", "-q"];
+            _ ->
+                ["-t", Alg, "-f", KeyFile, "-N", "", "-q"]
+        end,
+    cmd(SSHKeygenCmd, Args, Env).
 
 -spec create_dirs(string(), list()) -> ok.
 create_dirs(Root, Dirs) ->

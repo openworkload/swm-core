@@ -485,7 +485,10 @@ def ensure_host_keys(opts: dict[str, str]) -> None:
         key_path = os.path.join(host_dir, f"ssh_host_{alg}_key")
         if not os.path.isfile(key_path):
             LOG.info("Generate SSH host key %s", key_path)
-            check_call(["ssh-keygen", "-t", alg, "-N", "", "-f", key_path, "-q"])
+            cmd = ["ssh-keygen", "-t", alg, "-N", "", "-f", key_path, "-q"]
+            if alg == "rsa":
+                cmd.extend(["-b", "3072"])
+            check_call(cmd)
         os.chmod(key_path, 0o600)
         pub_path = key_path + ".pub"
         if os.path.isfile(pub_path):
