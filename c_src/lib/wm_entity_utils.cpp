@@ -1,8 +1,10 @@
 
 #include "wm_entity_utils.h"
 
+#include <climits>
 #include <cstdlib>
 #include <iostream>
+#include <memory>
 #include <new>
 
 using namespace swm;
@@ -385,16 +387,23 @@ int swm::ei_buffer_to_uint64_t(const char *buf, int &index, std::vector<uint64_t
   }
 
   if (term_type == ERL_STRING_EXT) {  // list of integers that is incoded by erlang as string
-    array.resize(term_size);
-    char *tmp = new (std::nothrow) char[term_size + 1];
-    if (ei_decode_string(buf, &index, tmp)) {
+    if (term_size < 0 || term_size == INT_MAX) {
+      std::cerr << "Invalid string size at " << index << std::endl;
+      return -1;
+    }
+    array.resize(static_cast<size_t>(term_size));
+    std::unique_ptr<char[]> tmp(new (std::nothrow) char[term_size + 1]);
+    if (!tmp) {
+      std::cerr << "Could not allocate " << (term_size + 1) << " bytes for string at " << index << std::endl;
+      return -1;
+    }
+    if (ei_decode_string(buf, &index, tmp.get())) {
       std::cerr << "Could not decode string at " << index << std::endl;
       return -1;
     }
     for (int i = 0; i < term_size; ++i) {
-      array[i] = tmp[i];
+      array[static_cast<size_t>(i)] = static_cast<unsigned char>(tmp[static_cast<size_t>(i)]);
     }
-    delete[] tmp;
     return 0;
   }
 

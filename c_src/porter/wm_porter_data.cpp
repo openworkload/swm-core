@@ -9,6 +9,8 @@
 
 #define BUF_SIZE               32
 #define SWM_COMMAND_PORTER_RUN 1
+// Reject a framed chunk before allocation. Job scripts are capped well below this.
+constexpr uint32_t kMaxPorterChunk = 64u * 1024u * 1024u;
 
 using namespace swm;
 
@@ -46,6 +48,11 @@ int swm::get_porter_data(std::istream *input, byte *data[]) {
       std::cerr << "Data length is 0 (type=" << type << ")" << std::endl;
       return -1;
     }
+    if (len == 0 || len > kMaxPorterChunk) {
+      std::cerr << "Data length " << len << " is outside 1.." << kMaxPorterChunk << " (type=" << type << ")"
+                << std::endl;
+      return -1;
+    }
     swm_logd("Data length is %zu (type=%d)", len, type);
 
     data[i] = new (std::nothrow) byte[len];
@@ -54,17 +61,17 @@ int swm::get_porter_data(std::istream *input, byte *data[]) {
       return -1;
     }
 
-    uint32_t read_bytes = 0;
-    for (uint32_t marker = 0; marker < len; marker += BUF_SIZE) {
-      if (marker + BUF_SIZE < len) {
+    uint32_t marker = 0;
+    while (marker < len) {
+      uint32_t read_bytes = len - marker;
+      if (read_bytes > BUF_SIZE) {
         read_bytes = BUF_SIZE;
-      } else {
-        read_bytes = len - marker;
       }
       if (!swm_read_exact(input, data[i] + marker, read_bytes)) {
         std::cerr << "Couldn't get " << read_bytes << " bytes of data type " << type << std::endl;
         return -1;
       }
+      marker += read_bytes;
     }
 
     int index = 0;
