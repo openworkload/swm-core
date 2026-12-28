@@ -3,6 +3,7 @@
 -behaviour(gen_server).
 
 -export([start_link/0, connect/5, connect/6, disconnect/1, make_tunnel/5]).
+-export([password_options/3]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3, format_status/1]).
 
 -include("../lib/wm_log.hrl").
@@ -153,6 +154,17 @@ do_connect_pubkey(Host, Port, Username, Spool, #mstate{} = MState) ->
             {{error, Error}, MState}
     end.
 
+%% @doc Password SSH options for OpenSSH provisioning.
+%% Unknown host keys are rejected. The operator must pin the VM host key
+%% in UserDir/known_hosts before the control plane uploads key material.
+-spec password_options(string(), string(), string()) -> [term()].
+password_options(Username, Password, UserDir) ->
+    [{silently_accept_hosts, false},
+     {user_dir, UserDir},
+     {user, Username},
+     {password, Password},
+     {user_interaction, false}].
+
 -spec do_connect_password(any | string() | inet:ip_address(),
                           inet:port_number(),
                           string(),
@@ -163,14 +175,10 @@ do_connect_pubkey(Host, Port, Username, Spool, #mstate{} = MState) ->
 do_connect_password(any, Port, Username, Password, UserDir, #mstate{} = MState) ->
     do_connect_password(wm_utils:get_my_hostname(), Port, Username, Password, UserDir, MState);
 do_connect_password(Host, Port, Username, Password, UserDir, #mstate{} = MState) ->
-    %% OpenSSH provisioning only. Persist unknown host keys into UserDir/known_hosts
-    %% (TOFU). SWM pubkey clients use wm_ssh_key_cb pins instead.
-    Options =
-        [{silently_accept_hosts, true},
-         {user_dir, UserDir},
-         {user, Username},
-         {password, Password},
-         {user_interaction, false}],
+    %% OpenSSH provisioning. Accept only keys already in UserDir/known_hosts.
+    %% This channel is used before the worker archive and the per-VM node key
+    %% are uploaded, so an unknown host must not be trusted or recorded.
+    Options = password_options(Username, Password, UserDir),
     Timeout = wm_conf:g(conn_timeout, {?DEFAULT_SSH_CONN_TIMEOUT, integer}),
     case ssh:connect(Host, Port, Options, Timeout) of
         {ok, Connection} ->

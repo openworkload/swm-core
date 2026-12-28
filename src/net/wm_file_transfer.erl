@@ -1474,7 +1474,9 @@ delete(Fun, {_Len, Q}) ->
 
 -spec do_upload_file_sftp(string(), integer(), string(), string(), string()) -> ok | {error, term()}.
 do_upload_file_sftp(RemoteHost, Port, LocalFilePath, RemoteFilePath, SshUserDir) ->
-    {ok, ConnRef} = ssh:connect(RemoteHost, Port, [{user, "root"}, {password, ""}, {user_dir, SshUserDir}]),
+    %% Same known_hosts-only policy as the provisioning readiness check.
+    ProvOpts = wm_ssh_client:password_options("root", "", SshUserDir),
+    {ok, ConnRef} = ssh:connect(RemoteHost, Port, ProvOpts),
     {ok, Channel} = ssh_sftp:start_channel(ConnRef),
     Result =
         case wm_utils:read_file(LocalFilePath, [binary]) of
