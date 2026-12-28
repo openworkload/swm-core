@@ -106,15 +106,15 @@ def run(
     def normalize(x):
         return list(filter(None, x.decode("utf-8", "strict").split("\n")))
 
-    cmdline = exe + " " + " ".join(args)
+    argv = [exe, *args]
     #is_root = os.geteuid() == 0
     # if is_root and user and user != "root":
-        # cmdline = f"runuser -u {user} {cmdline}"
-    LOG.info("Run " + "'" + cmdline + "'")
+        # argv = ["runuser", "-u", user, *argv]
+    LOG.info("Run " + "'" + " ".join(argv) + "'")
     filename = os.path.basename(exe)
 
     try:
-        pipe = Popen(cmdline, shell=True, stdout=PIPE, stderr=PIPE, env=env)
+        pipe = Popen(argv, shell=False, stdout=PIPE, stderr=PIPE, env=env)
         (stdout, stderr) = pipe.communicate()
 
         stdout = normalize(stdout)
