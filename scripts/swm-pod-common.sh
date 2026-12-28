@@ -90,7 +90,7 @@ swm_pod_ensure_dev_stack() {
     #   HOST_USER ROOT_DIR GATE_DIR HOME X11_SOCKET DISPLAY
     #   PODMAN_MOUNT_ARGS PODMAN_ENV_ARGS (arrays)
     #   CORE_API_PORT USER_API_PORT JUPUTER_HUB_PORT JUPUTER_HUB_API_PORT
-    #   JOB_METRICS_PORT GATE_API_PORT
+    #   GATE_API_PORT
     local fqdn="${HOSTNAME}.${DOMAIN}"
     local gate_port="${GATE_API_PORT:-8444}"
 
@@ -127,7 +127,6 @@ swm_pod_ensure_dev_stack() {
             -p "${USER_API_PORT}:${USER_API_PORT}" \
             -p "${JUPUTER_HUB_PORT}:${JUPUTER_HUB_PORT}" \
             -p "${JUPUTER_HUB_API_PORT}:${JUPUTER_HUB_API_PORT}" \
-            -p "${JOB_METRICS_PORT}:${JOB_METRICS_PORT}" \
             -p "${gate_port}:${gate_port}" \
             -p "${prom_port}:${prom_port}"
     fi
@@ -225,8 +224,7 @@ swm_pod_ensure_release_pod_and_gate() {
             -p 10001:10001 \
             -p 10002:10002 \
             -p 8443:8443 \
-            -p "${gate_port}:${gate_port}" \
-            -p 9568:9568
+            -p "${gate_port}:${gate_port}"
     fi
 
     if ! podman container exists "${GATE_NAME}"; then

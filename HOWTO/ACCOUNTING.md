@@ -43,7 +43,7 @@ Reported fields (when present): `cpu_percent` / `cpu_percent_max`,
 |---------|-------|---------|---------|
 | `job_metrics_interval` | `priv/base.config` / globals | `15000` | Local sample period (ms); `0` disables |
 | `job_metrics_report_interval` | `priv/base.config` / globals | `120000` | Aggregation / report period to SWM (ms); `0` disables |
-| `job_metrics_port` | `priv/base.config` / globals | `9568` | Cleartext Prometheus scrape port (`/metrics`); `0` disables |
+| `job_metrics_port` | `priv/base.config` / globals | `9568` | Loopback Prometheus scrape port (`/metrics`); `0` disables |
 | `prometheus_url` | `priv/base.config` / globals | `http://127.0.0.1:9090` | Prometheus HTTP API base URL for REST job metrics queries |
 
 Porter also receives these values (injected into the job env at RUN time):
@@ -76,8 +76,8 @@ On Sky Port, each metrics report updates gauges (labels `job_id`, `node`):
 - `swm_job_gpu_util_percent` / `swm_job_gpu_util_percent_max`
 - `swm_job_gpu_mem_bytes` / `swm_job_gpu_mem_bytes_max`
 
-Scrape URL: `http://skyport-dev:9568/metrics` (or `http://127.0.0.1:9568/metrics`
-from the host when the debug container publishes the port).
+Scrape URL: `http://127.0.0.1:9568/metrics` inside the pod. The listener
+binds loopback only. The host does not publish port 9568.
 
 ### Local Prometheus (in `skyport-dev-pod`)
 

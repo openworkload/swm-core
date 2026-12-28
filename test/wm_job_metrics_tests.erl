@@ -16,7 +16,7 @@ metrics_test_() ->
         ok = wm_job_metrics:declare()
      end,
      fun(_) -> ok end,
-     [fun observe_sets_gauges/0, fun scrape_contains_metric_names/0]}.
+     [fun observe_sets_gauges/0, fun scrape_contains_metric_names/0, fun listener_transport_is_loopback/0]}.
 
 -spec promql_test_() -> term().
 promql_test_() ->
@@ -56,6 +56,10 @@ observe_sets_gauges() ->
     ?assertNotEqual(nomatch, string:find(Text, "job_id=\"job-abc\"")),
     ?assertNotEqual(nomatch, string:find(Text, "node=\"node1\"")),
     ?assertNotEqual(nomatch, string:find(Text, "swm_job_mem_bytes_max{")).
+
+-spec listener_transport_is_loopback() -> ok.
+listener_transport_is_loopback() ->
+    ?assertEqual([{ip, {127, 0, 0, 1}}, {port, 9568}], wm_job_metrics:listener_transport(9568)).
 
 -spec scrape_contains_metric_names() -> ok.
 scrape_contains_metric_names() ->

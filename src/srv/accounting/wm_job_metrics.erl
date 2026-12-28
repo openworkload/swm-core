@@ -2,7 +2,7 @@
 
 %% Prometheus export (scrape) and PromQL query helpers for Porter job metrics.
 
--export([setup/0, declare/0, observe/3, scrape_reply/0, start_listener/0, stop_listener/0]).
+-export([setup/0, declare/0, observe/3, scrape_reply/0, start_listener/0, stop_listener/0, listener_transport/1]).
 -export([query_job_stats/1, promql_query/1]).
 
 -include("../../lib/wm_entity.hrl").
@@ -93,9 +93,9 @@ start_listener() ->
             ok;
         _ when is_integer(Port), Port > 0 ->
             Dispatch = cowboy_router:compile([{'_', [{"/metrics", wm_job_metrics_handler, []}]}]),
-            case cowboy:start_clear(?LISTENER, [{port, Port}], #{env => #{dispatch => Dispatch}}) of
+            case cowboy:start_clear(?LISTENER, listener_transport(Port), #{env => #{dispatch => Dispatch}}) of
                 {ok, _} ->
-                    log_info("Job metrics Prometheus scrape on cleartext port ~p (/metrics)", [Port]),
+                    log_info("Job metrics Prometheus scrape on 127.0.0.1:~p (/metrics)", [Port]),
                     ok;
                 {error, {already_started, _}} ->
                     ok;
@@ -107,6 +107,11 @@ start_listener() ->
             log_error("Invalid job_metrics_port=~p", [Port]),
             {error, bad_port}
     end.
+
+%% Bind loopback only. Prometheus shares the pod network namespace.
+-spec listener_transport(inet:port_number()) -> [{atom(), term()}].
+listener_transport(Port) ->
+    [{ip, {127, 0, 0, 1}}, {port, Port}].
 
 -spec stop_listener() -> ok.
 stop_listener() ->
