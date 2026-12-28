@@ -1,7 +1,7 @@
 -module(wm_cert).
 
 -export([create/3, issue_node_cert/3, remove_user_identity/1, get_uid/1, profile/1, profile_from_der/1]).
--export([tls_crl_options/1, ensure_cluster_crl/1]).
+-export([tls_crl_options/1, ensure_cluster_crl/1, cert_name_ok/1]).
 
 -include_lib("public_key/include/public_key.hrl").
 -include_lib("public_key/include/OTP-PUB-KEY.hrl").
@@ -40,20 +40,37 @@
 
 %% @doc Create a root (grid) CA to sign intermediate (cluster) CAs
 -spec create(atom(), string(), string()) -> ok | {error, string()}.
-create(grid, GridID, _) ->
+create(Kind, ID, Name) ->
+    case cert_name_ok(ID) andalso (Kind =:= host orelse cert_name_ok(Name)) of
+        false ->
+            {error, "invalid certificate name"};
+        true ->
+            create_checked(Kind, ID, Name)
+    end.
+
+-spec create_checked(atom(), string(), string()) -> ok.
+create_checked(grid, GridID, _) ->
     create_grid_ca(GridID);
-%% @doc Create an intermediate (cluster) CA signed by a root (grid) CA
-create(cluster, ClusterID, Name) ->
+create_checked(cluster, ClusterID, Name) ->
     create_cluster_ca(ClusterID, Name);
-%% @doc Create intermediate CA signed by root CA
-create(node, NodeID, Name) ->
+create_checked(node, NodeID, Name) ->
     create_node_cert(NodeID, Name);
-%% @doc Create user certificate signed by intermediate CA
-create(user, UserID, Name) ->
+create_checked(user, UserID, Name) ->
     create_user_cert(UserID, Name);
-%% @doc Create ssh host keys - rsa, dsa, ecdsa
-create(host, _, Name) ->
+create_checked(host, _, Name) ->
     create_host_key(Name).
+
+%% Names and ids become path segments and DNS SAN values.
+-spec cert_name_ok(term()) -> boolean().
+cert_name_ok(Name) when is_list(Name), Name =/= "", length(Name) =< 253 ->
+    case string:find(Name, "..") of
+        nomatch ->
+            re:run(Name, "^[A-Za-z0-9][A-Za-z0-9._-]*$", [{capture, none}]) =:= match;
+        _ ->
+            false
+    end;
+cert_name_ok(_) ->
+    false.
 
 %% @doc Delete secure/users/<Name>/ after the user row is removed.
 -spec remove_user_identity(string()) -> ok | {error, term()}.
@@ -217,7 +234,7 @@ create_grid_ca(GridID) ->
     ok = filelib:ensure_dir(SecureDir),
     create_rnd(SpoolDir, secure_dirname()),
     create_ca_dir(SecureDir, cagrid_dirname(), ca_cnf(cagrid_dirname())),
-    create_self_signed_cert(SecureDir, openssl_cmd(), cagrid_dirname(), Request).
+    create_self_signed_cert(SecureDir, ?OPENSSL, cagrid_dirname(), Request).
 
 -spec create_cluster_ca(string(), string()) -> atom().
 create_cluster_ca(ClusterID, Name) ->
@@ -233,8 +250,8 @@ create_cluster_ca(ClusterID, Name) ->
     create_ca_dir(SecureDir, Name, ca_cnf(Name)),
     create_rnd(SpoolDir, secure_dirname()),
     file:write_file(CnfFile, Request),
-    create_req(SecureDir, openssl_cmd(), CnfFile, KeyFile, ReqFile),
-    sign_req(SecureDir, openssl_cmd(), RootCADir, "ca_cert", ReqFile, CertFile),
+    create_req(SecureDir, ?OPENSSL, CnfFile, KeyFile, ReqFile),
+    sign_req(SecureDir, ?OPENSSL, RootCADir, "ca_cert", ReqFile, CertFile),
     remove_rnd(SecureDir, secure_dirname()).
 
 -spec create_node_cert(string(), string()) -> atom().
@@ -252,8 +269,8 @@ create_node_cert(NodeID, CommonName) ->
     create_dirs(SecureDir, ["node"]),
     create_rnd(SecureDir, "node"),
     file:write_file(CnfFile, Request),
-    create_req(SecureDir, openssl_cmd(), CnfFile, KeyFile, ReqFile),
-    sign_req(SecureDir, openssl_cmd(), CADir, "node_cert", ReqFile, CertFile, dns_sans(CommonName)),
+    create_req(SecureDir, ?OPENSSL, CnfFile, KeyFile, ReqFile),
+    sign_req(SecureDir, ?OPENSSL, CADir, "node_cert", ReqFile, CertFile, dns_sans(CommonName)),
     remove_rnd(SecureDir, "node").
 
 %% @doc Issue a node certificate into DestDir without replacing the local node identity.
@@ -261,6 +278,17 @@ create_node_cert(NodeID, CommonName) ->
 -spec issue_node_cert(string(), string(), string()) -> ok | {error, term()}.
 issue_node_cert(DestDir, NodeID, CommonName)
     when is_list(DestDir), is_list(NodeID), is_list(CommonName), NodeID =/= "", CommonName =/= "" ->
+    case cert_name_ok(NodeID) andalso cert_name_ok(CommonName) of
+        false ->
+            {error, bad_name};
+        true ->
+            issue_node_cert_checked(DestDir, NodeID, CommonName)
+    end;
+issue_node_cert(_, _, _) ->
+    {error, badarg}.
+
+-spec issue_node_cert_checked(string(), string(), string()) -> ok | {error, term()}.
+issue_node_cert_checked(DestDir, NodeID, CommonName) ->
     case os:getenv(?ENV_SPOOL) of
         SpoolDir when is_list(SpoolDir), SpoolDir =/= "" ->
             SecureDir = filename:join([SpoolDir, secure_dirname()]),
@@ -274,8 +302,8 @@ issue_node_cert(DestDir, NodeID, CommonName)
                 create_rnd(SecureDir, "node"),
                 DN = env_dn(NodeID, CommonName),
                 ok = file:write_file(CnfFile, req_cnf(DN, DestDir)),
-                create_req(SecureDir, openssl_cmd(), CnfFile, KeyFile, ReqFile),
-                sign_req(SecureDir, openssl_cmd(), CADir, "node_cert", ReqFile, CertFile, dns_sans(CommonName)),
+                create_req(SecureDir, ?OPENSSL, CnfFile, KeyFile, ReqFile),
+                sign_req(SecureDir, ?OPENSSL, CADir, "node_cert", ReqFile, CertFile, dns_sans(CommonName)),
                 _ = file:change_mode(KeyFile, 8#600),
                 _ = file:change_mode(CertFile, 8#644),
                 remove_rnd(SecureDir, "node"),
@@ -286,9 +314,7 @@ issue_node_cert(DestDir, NodeID, CommonName)
             end;
         _ ->
             {error, spool_unset}
-    end;
-issue_node_cert(_, _, _) ->
-    {error, badarg}.
+    end.
 
 -spec create_user_cert(string(), string()) -> atom().
 create_user_cert(UserID, Name) ->
@@ -306,9 +332,9 @@ create_host_key(Name) ->
     case filelib:ensure_dir(KeysDir) of
         ok ->
             create_dirs(SecureDir, [Name]),
-            generate_host_key(KeysDir, ssh_keygen_cmd(), "rsa", RSAKey),
-            generate_host_key(KeysDir, ssh_keygen_cmd(), "dsa", DSAKey),
-            generate_host_key(KeysDir, ssh_keygen_cmd(), "ecdsa", ECDSAKey);
+            generate_host_key(KeysDir, ?SSH_KEYGEN, "rsa", RSAKey),
+            generate_host_key(KeysDir, ?SSH_KEYGEN, "dsa", DSAKey),
+            generate_host_key(KeysDir, ?SSH_KEYGEN, "ecdsa", ECDSAKey);
         {error, eacces} ->
             io:format(standard_error, "No access to ~p~n", [KeysDir])
     end.
@@ -334,8 +360,8 @@ create_cert(SpoolDir, Name, ID, DirName) ->
     create_dirs(ParentDir, [Name]),
     create_rnd(ParentDir, Name),
     file:write_file(CnfFile, Request),
-    create_req(SecureDir, openssl_cmd(), CnfFile, KeyFile, ReqFile),
-    sign_req(SecureDir, openssl_cmd(), CADir, "user_cert", ReqFile, CertFile, dns_sans(Name)),
+    create_req(SecureDir, ?OPENSSL, CnfFile, KeyFile, ReqFile),
+    sign_req(SecureDir, ?OPENSSL, CADir, "user_cert", ReqFile, CertFile, dns_sans(Name)),
     remove_rnd(ParentDir, KeysDir).
 
 -spec ask(string(), string()) -> string().
@@ -394,17 +420,12 @@ create_self_signed_cert(SecureDir, OpenSSLCmd, CAName, Cnf) ->
          "basicConstraints       = critical,CA:true\n"
          "keyUsage               = critical,keyCertSign,cRLSign\n"
          "subjectKeyIdentifier   = hash\n"],
-    Cmd =
-        [OpenSSLCmd,
-         " req -new -x509 -days 365 -extensions ca_cert -config ",
-         CnfFile,
-         " -keyout ",
-         KeyFile,
-         " -out ",
-         CertFile],
     Env = [{"ROOTDIR", SecureDir}],
     file:write_file(CnfFile, FullCnf),
-    cmd(Cmd, Env).
+    cmd(OpenSSLCmd,
+        ["req", "-new", "-x509", "-days", "365", "-extensions", "ca_cert", "-config", CnfFile, "-keyout", KeyFile,
+         "-out", CertFile],
+        Env).
 
 -spec create_ca_dir(string(), string(), list()) -> ok.
 create_ca_dir(KeysRoot, CAName, Cnf) ->
@@ -422,25 +443,17 @@ create_req(ReqDir, OpenSSLCmd, CnfFile, KeyFile, ReqFile) ->
     io:format("~s: ~s~n", ["CnfFile", CnfFile]),
     io:format("~s: ~s~n", ["KeyFile", KeyFile]),
     io:format("~s: ~s~n", ["ReqFile", ReqFile]),
-    Cmd = [OpenSSLCmd, " req -new -config ", CnfFile, " -keyout ", KeyFile, " -out ", ReqFile],
     Env = [{"ROOTDIR", ReqDir}],
-    cmd(Cmd, Env).
+    cmd(OpenSSLCmd, ["req", "-new", "-config", CnfFile, "-keyout", KeyFile, "-out", ReqFile], Env).
 
 -spec sign_req(string(), string(), string(), string(), string(), string()) -> ok.
 sign_req(RootDir, OpenSSLCmd, CADir, Ext, ReqFile, CertFile) ->
     %% CA certs: use extensions from ca.cnf (no host SAN required).
     CACnfFile = filename:join([CADir, "ca.cnf"]),
-    Cmd = [OpenSSLCmd,
-           " ca -batch -utf8 -config ",
-           CACnfFile,
-           " -extensions ",
-           Ext,
-           " -in ",
-           ReqFile,
-           " -out ",
-           CertFile],
     Env = [{"ROOTDIR", RootDir}],
-    cmd(Cmd, Env).
+    cmd(OpenSSLCmd,
+        ["ca", "-batch", "-utf8", "-config", CACnfFile, "-extensions", Ext, "-in", ReqFile, "-out", CertFile],
+        Env).
 
 %% OTP 29+ (RFC 9525): end-entity certs must carry a Subject Alternative Name
 %% extension. API/dist TLS hostname checks use DNS SANs such as the FQDN and
@@ -452,19 +465,22 @@ sign_req(RootDir, OpenSSLCmd, CADir, Ext, ReqFile, CertFile, DnsNames) ->
     CACnfFile = filename:join([CADir, "ca.cnf"]),
     ExtFile = CertFile ++ ".ext.cnf",
     ok = file:write_file(ExtFile, end_entity_ext_cnf(Ext, DnsNames)),
-    Cmd = [OpenSSLCmd,
-           " ca -batch -utf8 -config ",
-           CACnfFile,
-           " -extfile ",
-           ExtFile,
-           " -extensions ",
-           Ext,
-           " -in ",
-           ReqFile,
-           " -out ",
-           CertFile],
     Env = [{"ROOTDIR", RootDir}],
-    cmd(Cmd, Env).
+    cmd(OpenSSLCmd,
+        ["ca",
+         "-batch",
+         "-utf8",
+         "-config",
+         CACnfFile,
+         "-extfile",
+         ExtFile,
+         "-extensions",
+         Ext,
+         "-in",
+         ReqFile,
+         "-out",
+         CertFile],
+        Env).
 
 -spec dns_sans(string()) -> [string()].
 dns_sans(CommonName) ->
@@ -512,9 +528,10 @@ generate_host_key(KeysDir, SSHKeygenCmd, Alg, KeyFile) ->
     io:format("~s: ~s~n", ["Algorithm", Alg]),
     io:format("~s: ~s~n", ["PublicKey", KeyFile ++ ".pub"]),
     io:format("~s: ~s~n", ["PrivateKey", KeyFile]),
-    Cmd = ["yes 'y' 2>/dev/null | ", SSHKeygenCmd, " -P ''", " -t ", Alg, " -f ", KeyFile],
+    _ = file:delete(KeyFile),
+    _ = file:delete(KeyFile ++ ".pub"),
     Env = [{"ROOTDIR", KeysDir}],
-    cmd(Cmd, Env).
+    cmd(SSHKeygenCmd, ["-t", Alg, "-f", KeyFile, "-N", "", "-q"], Env).
 
 -spec create_dirs(string(), list()) -> ok.
 create_dirs(Root, Dirs) ->
@@ -545,13 +562,18 @@ remove_rnd(Root, Dir) ->
     File = filename:join([Root, Dir, "RAND"]),
     file:delete(File).
 
--spec cmd(list(), list()) -> atom().
-cmd(Cmd, Env) ->
-    FCmd = lists:flatten(Cmd),
-    io:format("~p~n", [FCmd]),
+-spec cmd(string(), [string()], list()) -> atom().
+cmd(ExeName, Args, Env) ->
+    io:format("~s ~p~n", [ExeName, Args]),
     io:format("~p~n", [Env]),
-    Port = open_port({spawn, FCmd}, [stream, eof, exit_status, {env, Env}]),
-    eval_cmd(Port).
+    case os:find_executable(ExeName) of
+        false ->
+            io:fwrite("Executable not found: ~s~n", [ExeName]),
+            error;
+        Exe ->
+            Port = open_port({spawn_executable, Exe}, [stream, eof, exit_status, {args, Args}, {env, Env}]),
+            eval_cmd(Port)
+    end.
 
 -spec eval_cmd(port()) -> atom().
 eval_cmd(Port) ->
@@ -568,14 +590,6 @@ eval_cmd(Port) ->
     after 0 ->
         ok
     end.
-
--spec openssl_cmd() -> string().
-openssl_cmd() ->
-    ?OPENSSL.
-
--spec ssh_keygen_cmd() -> string().
-ssh_keygen_cmd() ->
-    ?SSH_KEYGEN.
 
 -spec secure_dirname() -> string().
 secure_dirname() ->

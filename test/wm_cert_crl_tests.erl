@@ -4,6 +4,16 @@
 
 %% ./rebar3 eunit --module=wm_cert_crl_tests
 
+-spec cert_name_rejects_shell_metacharacters_test() -> ok.
+cert_name_rejects_shell_metacharacters_test() ->
+    ?assert(wm_cert:cert_name_ok("alice")),
+    ?assert(wm_cert:cert_name_ok("skyport.example")),
+    ?assertNot(wm_cert:cert_name_ok("alice;id")),
+    ?assertNot(wm_cert:cert_name_ok("../etc")),
+    ?assertNot(wm_cert:cert_name_ok("a b")),
+    ?assertMatch({error, _}, wm_cert:create(user, "not-a-uuid;rm", "alice")),
+    ok.
+
 -spec cluster_crl_options_test() -> ok.
 cluster_crl_options_test() ->
     Spool = os:getenv("SWM_SPOOL", "/opt/swm/spool"),

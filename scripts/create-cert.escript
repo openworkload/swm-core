@@ -35,15 +35,15 @@
 main(["grid"]) ->
   add_paths(),
   GridID = wm_utils:uuid(v4),
-  wm_cert:create(grid, GridID, "grid");
+  run_create(grid, GridID, "grid");
 main(["cluster"]) ->
   add_paths(),
   ClusterID = wm_utils:uuid(v4),
-  wm_cert:create(cluster, ClusterID, "cluster");
+  run_create(cluster, ClusterID, "cluster");
 main(["node"]) ->
   add_paths(),
   NodeID = wm_utils:uuid(v4),
-  wm_cert:create(node, NodeID, "node");
+  run_create(node, NodeID, "node");
 main(["skyport"]) ->
   add_paths(),
   NodeID = wm_utils:uuid(v4),
@@ -53,19 +53,31 @@ main(["skyport"]) ->
     "" -> Hostname;
     _ -> Hostname ++ "." ++ Domain
   end,
-  wm_cert:create(node, NodeID, FQDN);
+  run_create(node, NodeID, FQDN);
 main(["user", Name]) ->
   main(["user", Name, wm_utils:uuid(v4)]);
 main(["user", Name, UserID]) ->
   add_paths(),
-  wm_cert:create(user, UserID, Name);
+  run_create(user, UserID, Name);
 main(["host"]) ->
   add_paths(),
   HostID = wm_utils:uuid(v4),
-  wm_cert:create(host, HostID, "host");
+  run_create(host, HostID, "host");
 main(Args) ->
   io:format("~nWrong arguments: ~p~n~n", [Args]),
   usage().
+
+run_create(Kind, ID, Name) ->
+  case wm_cert:create(Kind, ID, Name) of
+    ok ->
+      ok;
+    {error, Reason} ->
+      io:format("Certificate creation failed: ~p~n", [Reason]),
+      halt(1);
+    Other ->
+      io:format("Certificate creation failed: ~p~n", [Other]),
+      halt(1)
+  end.
 
 usage() ->
   Me = escript:script_name(),
