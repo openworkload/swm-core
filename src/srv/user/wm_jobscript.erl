@@ -117,7 +117,13 @@ parse_line(Ws, Job) when hd(Ws) == "cloud-image", length(Ws) > 1 ->
 parse_line(Ws, Job) when hd(Ws) == "submission-address", length(Ws) > 1 ->
     add_requested_resource("submission-address", lists:flatten(tl(Ws)), Job);
 parse_line(Ws, Job) when hd(Ws) == "container-image", length(Ws) > 1 ->
-    add_requested_resource("container-image", lists:flatten(tl(Ws)), Job);
+    Image = string:trim(lists:flatten(tl(Ws))),
+    case wm_podman:image_ref_ok(Image) of
+        true ->
+            add_requested_resource("container-image", Image, Job);
+        false ->
+            erlang:error({invalid_container_image, Image})
+    end;
 parse_line(Ws, Job) when hd(Ws) == "flavor", length(Ws) > 1 ->
     add_requested_resource("flavor", lists:flatten(tl(Ws)), Job);
 parse_line(Ws, Job) when hd(Ws) == "gpus", length(Ws) > 1 ->

@@ -70,3 +70,19 @@ parse_invalid_nodes_returns_error_test() ->
     Resources = wm_entity:get(request, Job),
     ?assertMatch(#resource{name = "gpus", count = 2}, lists:keyfind("gpus", 2, Resources)),
     ok.
+
+-spec parse_container_image_rejects_url_chars_test() -> ok.
+parse_container_image_rejects_url_chars_test() ->
+    ?assert(wm_podman:image_ref_ok("localhost/swm/job:latest")),
+    ?assert(wm_podman:image_ref_ok("localhost:5000/alpine:3.19")),
+    ?assert(wm_podman:image_ref_ok("alpine")),
+    ?assertNot(wm_podman:image_ref_ok("alpine?x=1")),
+    ?assertNot(wm_podman:image_ref_ok("alpine#frag")),
+    ?assertNot(wm_podman:image_ref_ok("../etc/passwd")),
+    ?assertEqual("localhost/swm/job:latest", wm_podman:image_api_segment("localhost/swm/job:latest")),
+    ?assertMatch({error, {error, {invalid_container_image, "alpine?x=1"}}},
+                 wm_jobscript:parse("#!/bin/sh\n#SWM container-image alpine?x=1\necho hi\n")),
+    {ok, Job} = wm_jobscript:parse("#!/bin/sh\n#SWM container-image alpine:3.19\necho hi\n"),
+    Resources = wm_entity:get(request, Job),
+    ?assertMatch(#resource{name = "container-image"}, lists:keyfind("container-image", 2, Resources)),
+    ok.

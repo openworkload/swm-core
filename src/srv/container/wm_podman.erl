@@ -7,6 +7,7 @@
 -export([run_steps/0, communicate_steps/1, get_unregistered_images/0, get_unregistered_image/1, ensure_create_ready/1,
          create/5, start/2, attach/3, attach_ws/3, delete/2, send/3, create_exec/2, start_exec/4, stop_client/1,
          generate_create_json/3, finalize_cmd_args/6, finalize_cmd_args/7]).
+-export([image_ref_ok/1, image_api_segment/1]).
 
 -include("../../lib/wm_entity.hrl").
 -include("../../lib/wm_log.hrl").
@@ -47,8 +48,16 @@ get_unregistered_images() ->
 
 -spec get_unregistered_image(string()) -> term().
 get_unregistered_image(ImageId) ->
+    case image_ref_ok(ImageId) of
+        false ->
+            not_found;
+        true ->
+            get_unregistered_image_checked(ImageId)
+    end.
+
+get_unregistered_image_checked(ImageId) ->
     Http = start_client(self(), ImageId, "get image"),
-    Path = api("/images/" ++ ImageId ++ "/json"),
+    Path = api("/images/" ++ image_api_segment(ImageId) ++ "/json"),
     case wm_podman_client:get_status(Path, [], Http) of
         {404, _} ->
             not_found;
@@ -307,8 +316,16 @@ ensure_gpu_cdi(Request) ->
     end.
 
 image_exists(Image) ->
+    case image_ref_ok(Image) of
+        false ->
+            false;
+        true ->
+            image_exists_checked(Image)
+    end.
+
+image_exists_checked(Image) ->
     Http = start_client(self(), Image, "image exists"),
-    Path = api("/images/" ++ Image ++ "/exists"),
+    Path = api("/images/" ++ image_api_segment(Image) ++ "/exists"),
     case wm_podman_client:get_status(Path, [], Http) of
         {404, _} ->
             false;
@@ -328,7 +345,7 @@ image_exists(Image) ->
 
 image_inspect_ok(Image) ->
     Http = start_client(self(), Image, "image inspect"),
-    Path = api("/images/" ++ Image ++ "/json"),
+    Path = api("/images/" ++ image_api_segment(Image) ++ "/json"),
     case wm_podman_client:get_status(Path, [], Http) of
         {404, _} ->
             false;
@@ -883,6 +900,47 @@ get_container_image([#resource{name = "container-image", properties = Properties
     end;
 get_container_image([_ | T]) ->
     get_container_image(T).
+
+%% Image references used in libpod URL paths. Reject query, fragment, and parent segments.
+-spec image_ref_ok(term()) -> boolean().
+image_ref_ok(Image) when is_list(Image), Image =/= "", length(Image) =< 255 ->
+    case string:find(Image, "..") of
+        nomatch ->
+            re:run(Image,
+                   "^[A-Za-z0-9][A-Za-z0-9._/:-]*(@sha256:[A-Fa-f0-9]{64})?$",
+                   [{capture, none}])
+                =:= match
+                andalso string:find(Image, "//") =:= nomatch;
+        _ ->
+            false
+    end;
+image_ref_ok(_) ->
+    false.
+
+%% Percent-encode one libpod path segment. Slash stays so registry/name paths still resolve.
+-spec image_api_segment(string()) -> string().
+image_api_segment(Image) ->
+    case image_ref_ok(Image) of
+        true ->
+            lists:flatten([encode_image_byte(C) || C <- Image]);
+        false ->
+            erlang:error({invalid_container_image, Image})
+    end.
+
+-spec encode_image_byte(char()) -> string().
+encode_image_byte(C)
+    when C >= $A, C =< $Z;
+         C >= $a, C =< $z;
+         C >= $0, C =< $9;
+         C =:= $-;
+         C =:= $_;
+         C =:= $.;
+         C =:= $/;
+         C =:= $:;
+         C =:= $@ ->
+    [C];
+encode_image_byte(C) ->
+    lists:flatten(io_lib:format("%~2.16.0B", [C])).
 
 get_images_from_json([], Images) ->
     Images;
