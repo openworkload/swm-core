@@ -177,8 +177,8 @@ list_partitions(_Config) ->
     ?assertEqual(2, length(Partitions)),
     Part1 = lists:nth(1, Partitions),
     Part2 = lists:nth(2, Partitions),
-    ?assertEqual("stack1", wm_entity:get(name, Part1)),
-    ?assertEqual("stack2", wm_entity:get(name, Part2)),
+    ?assertEqual("swm-3579a076", wm_entity:get(name, Part1)),
+    ?assertEqual("swm-26521018", wm_entity:get(name, Part2)),
     ?assertEqual(creating, wm_entity:get(state, Part1)),
     ?assertEqual(up, wm_entity:get(state, Part2)).
 
@@ -186,7 +186,7 @@ list_partitions(_Config) ->
 get_partition(_Config) ->
     {ok, Ref1} = wm_gate:get_partition(self(), get_remote(), "s2"),
     ExpectedPartition =
-        wm_entity:set([{name, "stack2"},
+        wm_entity:set([{name, "swm-26521018"},
                        {state, up},
                        {external_id, "s2"},
                        {created, "2020-11-12T10:00:00"},
