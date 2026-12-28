@@ -134,8 +134,10 @@ maps the cert UID to a user row, then compares that user id with `job.user_id`.
 | Owner match | Proceed (show, stdout, stderr, metrics, cancel, requeue) |
 
 `GET /user/job` (list) returns only jobs for the caller. Catalog GETs
-(`/user/node`, flavor, image, remote) stay unrestricted. Submit and purge still
-resolve the username from the cert (unchanged status codes for those paths).
+(`/user/node`, flavor, image, remote) require a registered user certificate.
+The `limit` query parameter must be an integer from 1 through 1000.
+Submit and purge still resolve the username from the cert (unchanged status
+codes for those paths).
 
 ### REST job submit body
 

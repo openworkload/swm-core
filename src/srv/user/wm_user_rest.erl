@@ -22,6 +22,7 @@
 -define(SUBMISSION_HEADER, "\r\nContent-Disposition: form-data; name=\"script_content\"\r\n\r\n").
 %% Default gen_server:call is 5s; submit/cancel can wait on topology/DB longer.
 -define(USER_CALL_TIMEOUT, 60000).
+-define(MAX_CATALOG_LIMIT, 1000).
 
 -record(mstate, {}).
 
@@ -75,9 +76,17 @@ handle_request(Method, Req) ->
 get_api_version() ->
     {wm_user_json:get_api_version_json(), ?HTTP_CODE_OK}.
 
--spec get_remotes_info(map()) -> {[string()], pos_integer()}.
+-spec get_remotes_info(map()) -> {[string()] | binary(), pos_integer()}.
 get_remotes_info(Req) ->
-    #{limit := Limit} = cowboy_req:match_qs([{limit, int, 10}], Req),
+    case catalog_access(Req, 10) of
+        {error, Body, Code} ->
+            {Body, Code};
+        {ok, Limit} ->
+            get_remotes_info_authorized(Req, Limit)
+    end.
+
+-spec get_remotes_info_authorized(map(), pos_integer()) -> {[string()], pos_integer()}.
+get_remotes_info_authorized(_Req, Limit) ->
     ?LOG_ACCESS("Handle remote sites info HTTP request (limit=~p)", [Limit]),
     Remotes = gen_server:call(wm_user, {list, [remote], Limit}),
     F = fun(Remote, FullJson) ->
@@ -95,9 +104,17 @@ get_remotes_info(Req) ->
     Ms = lists:foldl(F, [], Remotes),
     {["["] ++ string:join(Ms, ", ") ++ ["]"], ?HTTP_CODE_OK}.
 
--spec get_images_info(map()) -> {[string()], pos_integer()}.
+-spec get_images_info(map()) -> {[string()] | binary(), pos_integer()}.
 get_images_info(Req) ->
-    #{limit := Limit} = cowboy_req:match_qs([{limit, int, 1000}], Req),
+    case catalog_access(Req, 1000) of
+        {error, Body, Code} ->
+            {Body, Code};
+        {ok, Limit} ->
+            get_images_info_authorized(Limit)
+    end.
+
+-spec get_images_info_authorized(pos_integer()) -> {[string()], pos_integer()}.
+get_images_info_authorized(Limit) ->
     ?LOG_ACCESS("Handle images info HTTP request"),
     Xs = gen_server:call(wm_user, {list, [image], Limit}),
     F = fun(Image, FullJson) ->
@@ -112,9 +129,17 @@ get_images_info(Req) ->
     Ms = lists:foldl(F, [], Xs),
     {["["] ++ string:join(Ms, ", ") ++ ["]"], ?HTTP_CODE_OK}.
 
--spec get_nodes_info(map()) -> {[string()], pos_integer()}.
+-spec get_nodes_info(map()) -> {[string()] | binary(), pos_integer()}.
 get_nodes_info(Req) ->
-    #{limit := Limit} = cowboy_req:match_qs([{limit, int, 3000}], Req),
+    case catalog_access(Req, 1000) of
+        {error, Body, Code} ->
+            {Body, Code};
+        {ok, Limit} ->
+            get_nodes_info_authorized(Limit)
+    end.
+
+-spec get_nodes_info_authorized(pos_integer()) -> {[string()], pos_integer()}.
+get_nodes_info_authorized(Limit) ->
     ?LOG_ACCESS("Handle nodes info HTTP request"),
     Xs = gen_server:call(wm_user, {list, [node], Limit}),
     F = fun(Node, FullJson) ->
@@ -134,9 +159,17 @@ get_nodes_info(Req) ->
     Ms = lists:foldl(F, [], Xs),
     {["["] ++ string:join(Ms, ", ") ++ ["]"], ?HTTP_CODE_OK}.
 
--spec get_flavors_info(map()) -> {[string()], pos_integer()}.
+-spec get_flavors_info(map()) -> {[string()] | binary(), pos_integer()}.
 get_flavors_info(Req) ->
-    #{limit := Limit} = cowboy_req:match_qs([{limit, int, 1000}], Req),
+    case catalog_access(Req, 1000) of
+        {error, Body, Code} ->
+            {Body, Code};
+        {ok, Limit} ->
+            get_flavors_info_authorized(Limit)
+    end.
+
+-spec get_flavors_info_authorized(pos_integer()) -> {[string()], pos_integer()}.
+get_flavors_info_authorized(Limit) ->
     ?LOG_ACCESS("Handle flavors info HTTP request (limit=~p)", [Limit]),
     FlavorNodes = gen_server:call(wm_user, {list, [flavor], Limit}),
     F = fun(FlavorNode, FullJson) ->
@@ -533,6 +566,28 @@ get_username_from_cert(CertBin) ->
             {ok, wm_entity:get(name, User)};
         {error, _} = Error ->
             Error
+    end.
+
+%% Catalog reads need a registered user. limit is capped so one request cannot scan the table.
+-spec catalog_access(map(), pos_integer()) -> {ok, pos_integer()} | {error, binary(), pos_integer()}.
+catalog_access(Req, Default) ->
+    case require_user_id(Req) of
+        {error, _, _} = Error ->
+            Error;
+        {ok, _UserId} ->
+            catalog_limit(Req, Default)
+    end.
+
+-spec catalog_limit(map(), pos_integer()) -> {ok, pos_integer()} | {error, binary(), pos_integer()}.
+catalog_limit(Req, Default) ->
+    try cowboy_req:match_qs([{limit, int, Default}], Req) of
+        #{limit := Limit} when is_integer(Limit), Limit >= 1, Limit =< ?MAX_CATALOG_LIMIT ->
+            {ok, Limit};
+        _ ->
+            {error, <<"{\"error\":\"invalid limit\"}">>, ?HTTP_CODE_BAD_REQUEST}
+    catch
+        _:_ ->
+            {error, <<"{\"error\":\"invalid limit\"}">>, ?HTTP_CODE_BAD_REQUEST}
     end.
 
 %% @doc Require a registered peer-cert user; 401 when missing/unknown (job access paths).
