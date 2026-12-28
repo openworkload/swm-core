@@ -3,7 +3,7 @@
 -export([create_tar_gz/2, extract_tar_gz/2]).
 -export([md5sum/1, async_md5sum/1]).
 -export([create_symlink/2]).
--export([open_file/1, close_file/1, delete_file/1]).
+-export([open_file/1, open_download_destination/1, close_file/1, delete_file/1]).
 -export([create_directory/1, list_directory/1, list_directory/2, delete_directory/1, ensure_directory_exists/1]).
 -export([get_file_info/1, set_file_info/2]).
 -export([get_size/1]).
@@ -162,6 +162,86 @@ open_file(File) ->
             {ok, Fd};
         {error, Reason} ->
             {error, File, wm_posix_utils:errno(Reason)}
+    end.
+
+%% Open a download destination without following a symlink.
+%% A pre-placed link in the workdir must not redirect root writes.
+-spec open_download_destination(file:filename()) ->
+                                  {ok, file:io_device()} | {error, file:filename(), atom() | string()}.
+open_download_destination(File) ->
+    case file:read_link_info(File) of
+        {ok, #file_info{type = regular,
+                        inode = Inode,
+                        major_device = Maj,
+                        minor_device = Min}} ->
+            open_existing_download(File, Inode, Maj, Min);
+        {ok, #file_info{type = symlink}} ->
+            {error, File, eloop};
+        {ok, _} ->
+            {error, File, eperm};
+        {error, enoent} ->
+            create_download_destination(File);
+        {error, Reason} ->
+            {error, File, wm_posix_utils:errno(Reason)}
+    end.
+
+-spec open_existing_download(file:filename(), integer(), integer(), integer()) ->
+                                {ok, file:io_device()} | {error, file:filename(), atom() | string()}.
+open_existing_download(File, Inode, Maj, Min) ->
+    case file:open(File, [read, write, binary]) of
+        {ok, Fd} ->
+            confirm_download_fd(File, Fd, Inode, Maj, Min);
+        {error, Reason} ->
+            {error, File, wm_posix_utils:errno(Reason)}
+    end.
+
+-spec create_download_destination(file:filename()) ->
+                                     {ok, file:io_device()} | {error, file:filename(), atom() | string()}.
+create_download_destination(File) ->
+    case file:open(File, [write, exclusive, binary]) of
+        {ok, Fd} ->
+            case file:read_file_info(Fd) of
+                {ok, #file_info{inode = Inode, major_device = Maj, minor_device = Min}} ->
+                    confirm_download_fd(File, Fd, Inode, Maj, Min);
+                {error, Reason} ->
+                    _ = file:close(Fd),
+                    {error, File, wm_posix_utils:errno(Reason)}
+            end;
+        {error, Reason} ->
+            {error, File, wm_posix_utils:errno(Reason)}
+    end.
+
+-spec confirm_download_fd(file:filename(), file:io_device(), integer(), integer(), integer()) ->
+                             {ok, file:io_device()} | {error, file:filename(), eloop}.
+confirm_download_fd(File, Fd, Inode, Maj, Min) ->
+    PathOk =
+        case file:read_link_info(File) of
+            {ok,
+             #file_info{type = regular,
+                        inode = Inode,
+                        major_device = Maj,
+                        minor_device = Min}} ->
+                true;
+            _ ->
+                false
+        end,
+    FdOk =
+        case file:read_file_info(Fd) of
+            {ok,
+             #file_info{type = regular,
+                        inode = Inode,
+                        major_device = Maj,
+                        minor_device = Min}} ->
+                true;
+            _ ->
+                false
+        end,
+    case PathOk andalso FdOk of
+        true ->
+            {ok, Fd};
+        false ->
+            _ = file:close(Fd),
+            {error, File, eloop}
     end.
 
 -spec close_file(file:io_device()) -> ok.

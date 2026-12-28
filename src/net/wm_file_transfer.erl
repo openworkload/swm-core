@@ -16,9 +16,14 @@
 -export([md5sum/2]).
 -export([get_port/0]).
 -export([upload_file_sftp_sync/5]).
+-export([note_download_bytes/1]).
 
 -include("../lib/wm_log.hrl").
 -include("../../include/wm_general.hrl").
+
+%% Caps for downloads from an untrusted job VM onto the control plane.
+-define(MAX_DOWNLOAD_FILE_BYTES, 2147483648).
+-define(MAX_DOWNLOAD_TOTAL_BYTES, 17179869184).
 
 -include_lib("common_test/include/ct.hrl").
 -include_lib("kernel/include/file.hrl").
@@ -1007,6 +1012,46 @@ do_copy_files(SrcServerRef, DstServerRef, [File | Files], Destination, Opts) ->
             end
     end.
 
+-spec open_destination(any(), file:filename(), #file_info{}, #{}) ->
+                          {ok, file:io_device()} | {error, file:filename(), nonempty_string() | atom()}.
+open_destination(_DstServerRef, DstFile, Info, Opts) ->
+    case maps:get(operation, Opts) of
+        download ->
+            case note_download_bytes(Info#file_info.size) of
+                ok ->
+                    filelib:ensure_dir(DstFile),
+                    wm_file_utils:open_download_destination(DstFile);
+                {error, Reason} ->
+                    {error, DstFile, Reason}
+            end;
+        upload ->
+            ?MODULE:open_file(_DstServerRef, DstFile)
+    end.
+
+%% @doc Count one download against the per-file and total caps.
+%% The counter lives in the transfer worker process.
+-spec note_download_bytes(term()) -> ok | {error, string()}.
+note_download_bytes(Size) when is_integer(Size), Size >= 0, Size =< ?MAX_DOWNLOAD_FILE_BYTES ->
+    Used =
+        case get(swm_download_bytes) of
+            N when is_integer(N), N >= 0 ->
+                N;
+            _ ->
+                0
+        end,
+    Total = Used + Size,
+    case Total =< ?MAX_DOWNLOAD_TOTAL_BYTES of
+        true ->
+            put(swm_download_bytes, Total),
+            ok;
+        false ->
+            {error, "download exceeds total size limit"}
+    end;
+note_download_bytes(Size) when is_integer(Size), Size > ?MAX_DOWNLOAD_FILE_BYTES ->
+    {error, "download file exceeds size limit"};
+note_download_bytes(_) ->
+    {error, "invalid download size"}.
+
 -spec is_optional_task_log(file:filename()) -> boolean().
 is_optional_task_log(File) ->
     string:find(
@@ -1092,7 +1137,7 @@ process_file(SrcServerRef, DstServerRef, File, Destination, Info, Opts) ->
                      end,
                      fun(St) ->
                         ?LOG_DEBUG("Process file: open destination ~p", [DstFile]),
-                        case ?MODULE:open_file(DstServerRef, DstFile) of
+                        case open_destination(DstServerRef, DstFile, Info, Opts) of
                             {ok, Fd} ->
                                 St#file{dst_fd = Fd};
                             Otherwise ->
@@ -1100,12 +1145,19 @@ process_file(SrcServerRef, DstServerRef, File, Destination, Info, Opts) ->
                         end
                      end,
                      fun(St) ->
-                        ?LOG_DEBUG("Process file: set info ~p", [DstFile]),
-                        case ?MODULE:set_file_info(DstServerRef, DstFile, Info) of
-                            ok ->
+                        %% Download destinations keep the control-plane owner and mode.
+                        %% Remote uid, gid, and mode are not applied locally.
+                        case maps:get(operation, Opts) of
+                            download ->
                                 St;
-                            Otherwise ->
-                                {break, {St, Otherwise}}
+                            upload ->
+                                ?LOG_DEBUG("Process file: set info ~p", [DstFile]),
+                                case ?MODULE:set_file_info(DstServerRef, DstFile, Info) of
+                                    ok ->
+                                        St;
+                                    Otherwise ->
+                                        {break, {St, Otherwise}}
+                                end
                         end
                      end,
                      fun(St = #file{src_fd = SrcFd, dst_fd = DstFd}) ->
