@@ -280,7 +280,6 @@ mk_opts(Cert, Key, CA) ->
     [binary,
      {header, 0},
      {packet, 4},
-     {depth, 99},
      {active, false},
      {reuseaddr, true},
      {verify, verify_peer},
@@ -289,7 +288,8 @@ mk_opts(Cert, Key, CA) ->
      {partial_chain, PartChain},
      {cacertfile, CA},
      {certfile, Cert},
-     {keyfile, Key}].
+     {keyfile, Key}]
+        ++ wm_cert:tls_crl_options(CA).
 
 listen(Port, NodeCert, NodeKey, CA, MState) ->
     ListenIP = resolve_listen_ip(),

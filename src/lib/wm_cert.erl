@@ -1,6 +1,7 @@
 -module(wm_cert).
 
 -export([create/3, issue_node_cert/3, remove_user_identity/1, get_uid/1, profile/1, profile_from_der/1]).
+-export([tls_crl_options/1, ensure_cluster_crl/1]).
 
 -include_lib("public_key/include/public_key.hrl").
 -include_lib("public_key/include/OTP-PUB-KEY.hrl").
@@ -88,6 +89,117 @@ get_uid(Cert) ->
 -spec profile(#'OTPCertificate'{}) -> cert_profile().
 profile(#'OTPCertificate'{} = Cert) ->
     profile_from_ekus(cert_ekus(Cert)).
+
+%% Chain is node <- cluster <- grid. Depth 3 rejects deeper forged chains.
+-define(TLS_CHAIN_DEPTH, 3).
+
+%% @doc TLS options that bound chain depth and check the cluster CRL.
+-spec tls_crl_options(string()) -> [tuple()].
+tls_crl_options(CaFile) ->
+    ClusterDir = filename:dirname(CaFile),
+    _ = ensure_cluster_crl(ClusterDir),
+    HashDir = filename:join(ClusterDir, "crl_hash"),
+    [{depth, ?TLS_CHAIN_DEPTH},
+     {crl_check, peer},
+     {crl_cache, {ssl_crl_hash_dir, {internal, [{dir, HashDir}]}}}].
+
+%% @doc Write cluster crl.pem and the hash-dir entry used by TLS.
+%% Regenerates when the cluster CA key is present. Job nodes reuse a shipped CRL.
+-spec ensure_cluster_crl(string()) -> ok | {error, term()}.
+ensure_cluster_crl(ClusterDir) ->
+    Key = filename:join([ClusterDir, "private", "key.pem"]),
+    Cnf = filename:join(ClusterDir, "ca.cnf"),
+    Crl = filename:join(ClusterDir, "crl.pem"),
+    case filelib:is_regular(Key) andalso filelib:is_regular(Cnf) of
+        true ->
+            SecureDir = filename:dirname(ClusterDir),
+            case run_openssl(["ca", "-batch", "-config", Cnf, "-gencrl", "-crldays", "365", "-out", Crl],
+                             [{"ROOTDIR", SecureDir}])
+            of
+                ok ->
+                    install_crl_hash(ClusterDir, Crl);
+                {error, Reason} ->
+                    {error, Reason}
+            end;
+        false ->
+            case filelib:is_regular(Crl) of
+                true ->
+                    install_crl_hash(ClusterDir, Crl);
+                false ->
+                    {error, crl_missing}
+            end
+    end.
+
+-spec install_crl_hash(string(), string()) -> ok | {error, term()}.
+install_crl_hash(ClusterDir, Crl) ->
+    HashDir = filename:join(ClusterDir, "crl_hash"),
+    ok = filelib:ensure_dir(filename:join(HashDir, "x")),
+    case openssl_crl_hash(Crl) of
+        {ok, Hash} ->
+            Dest = filename:join(HashDir, Hash ++ ".r0"),
+            case file:copy(Crl, Dest) of
+                {ok, _} ->
+                    ok;
+                {error, Reason} ->
+                    {error, Reason}
+            end;
+        {error, Reason} ->
+            {error, Reason}
+    end.
+
+-spec openssl_crl_hash(string()) -> {ok, string()} | {error, term()}.
+openssl_crl_hash(Crl) ->
+    case openssl_output(["crl", "-in", Crl, "-noout", "-hash"], []) of
+        {ok, Out} ->
+            Hash = string:trim(Out),
+            case re:run(Hash, "^[0-9a-fA-F]+$", [{capture, none}]) of
+                match ->
+                    {ok, Hash};
+                nomatch ->
+                    {error, {bad_crl_hash, Hash}}
+            end;
+        {error, Reason} ->
+            {error, Reason}
+    end.
+
+-spec run_openssl([string()], [{string(), string()}]) -> ok | {error, term()}.
+run_openssl(Args, Env) ->
+    case openssl_output(Args, Env) of
+        {ok, _} ->
+            ok;
+        {error, Reason} ->
+            {error, Reason}
+    end.
+
+-spec openssl_output([string()], [{string(), string()}]) -> {ok, string()} | {error, term()}.
+openssl_output(Args, Env) ->
+    case os:find_executable(?OPENSSL) of
+        false ->
+            {error, openssl_missing};
+        Exe ->
+            Port =
+                open_port({spawn_executable, Exe},
+                          [stream, eof, exit_status, stderr_to_stdout, {args, Args}, {env, Env}]),
+            collect_port(Port, [])
+    end.
+
+-spec collect_port(port(), [string()]) -> {ok, string()} | {error, term()}.
+collect_port(Port, Acc) ->
+    receive
+        {Port, {data, Data}} ->
+            collect_port(Port, [Data | Acc]);
+        {Port, eof} ->
+            receive
+                {Port, {exit_status, 0}} ->
+                    {ok, lists:flatten(lists:reverse(Acc))};
+                {Port, {exit_status, Status}} ->
+                    {error, {openssl_exit, Status, lists:flatten(lists:reverse(Acc))}}
+            after 5000 ->
+                {error, openssl_timeout}
+            end
+    after 15000 ->
+        {error, openssl_timeout}
+    end.
 
 -spec profile_from_der(binary()) -> cert_profile().
 profile_from_der(CertDer) when is_binary(CertDer) ->

@@ -99,12 +99,12 @@ mk_opts(CertFile, KeyFile) ->
      {versions, ['tlsv1.3']},
      {partial_chain, wm_utils:get_cert_partial_chain_fun(CaFile)},
      {reuseaddr, true},
-     {depth, 99},
      {verify, verify_peer},
      {server_name_indication, disable},
      {cacertfile, CaFile},
      {certfile, CertFile},
-     {keyfile, KeyFile}].
+     {keyfile, KeyFile}]
+        ++ wm_cert:tls_crl_options(CaFile).
 
 -spec get_host(term()) -> string().
 get_host(Args) ->

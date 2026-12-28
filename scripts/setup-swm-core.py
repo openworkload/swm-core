@@ -50,7 +50,7 @@ SERVICES_DIR = "/lib/systemd/system"
 LOG_FILE = "/tmp/swm-setup.log"
 LOG = logging.getLogger("cm-scale")
 # Public trust only under secure/cluster in the worker archive (no CA private key).
-WORKER_CLUSTER_PUBLIC_FILES = ("cert.pem", "ca-chain-cert.pem")
+WORKER_CLUSTER_PUBLIC_FILES = ("cert.pem", "ca-chain-cert.pem", "crl.pem")
 WORKER_ARCHIVE_DENY_SUBSTRINGS = (
     "secure/cluster/private/",
     "secure/grid/private/",
@@ -487,6 +487,24 @@ def generate_certificates(opts: dict[str, str]) -> None:
         run_create_cert(["node"], opts)
     install_admin_cert(opts)
     create_chain_cert(opts)
+    create_cluster_crl(opts)
+
+
+def create_cluster_crl(opts: dict[str, str]) -> None:
+    spool = opts.get("SWM_SPOOL") or "/opt/swm/spool"
+    cluster = os.path.join(spool, "secure/cluster")
+    cnf = os.path.join(cluster, "ca.cnf")
+    crl = os.path.join(cluster, "crl.pem")
+    if not os.path.isfile(cnf):
+        LOG.info("Skip cluster CRL generation; missing %s", cnf)
+        return
+    env = os.environ.copy()
+    env["ROOTDIR"] = os.path.join(spool, "secure")
+    check_call(
+        ["openssl", "ca", "-batch", "-config", cnf, "-gencrl", "-crldays", "365", "-out", crl],
+        env=env,
+    )
+    LOG.info("Wrote cluster CRL %s", crl)
 
 
 def create_chain_cert(opts: dict[str, str]) -> None:

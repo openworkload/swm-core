@@ -56,14 +56,14 @@ init(Args) ->
     {ok, Result} =
         cowboy:start_tls(https,
                          [{port, Port},
-                          {depth, 99},
                           {verify, verify_peer},
                           {versions, ['tlsv1.3', 'tlsv1.2']},
                           {fail_if_no_peer_cert, true},
                           {partial_chain, wm_utils:get_cert_partial_chain_fun(CaFile)},
                           {cacertfile, CaFile},
                           {certfile, CertFile},
-                          {keyfile, KeyFile}],
+                          {keyfile, KeyFile}]
+                             ++ wm_cert:tls_crl_options(CaFile),
                          #{env => #{dispatch => Dispatch}, onresponse => fun response_hook/4}),
     ?LOG_INFO("Web server has been started on port ~p: ~p", [Port, Result]),
     wm_event:announce(http_started),
