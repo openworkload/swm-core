@@ -464,6 +464,15 @@ int main(int argc, char *const argv[]) {
     set_uid_gid(username, pw->pw_uid, pw->pw_gid);
     install_job_logs(log_fds);  // do not use logger after this point
 
+    // Do not leave Porter's control stream on the job stdin.
+    const int nullfd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    if (nullfd < 0 || dup2(nullfd, STDIN_FILENO) < 0) {
+      exit(EXIT_SYSTEM_ERROR);
+    }
+    if (nullfd != STDIN_FILENO) {
+      close(nullfd);
+    }
+
     extern char **environ;
     char *const argv[] = {
         const_cast<char *>("/bin/sh"), const_cast<char *>("-c"), const_cast<char *>(path.c_str()), nullptr};
@@ -585,7 +594,7 @@ int main(int argc, char *const argv[]) {
       if (ei_decode_tuple_header(buf.data(), &index, &arity) < 0 || arity < 3) {
         return;
       }
-      char atom[64];
+      char atom[MAXATOMLEN_UTF8];
       if (ei_decode_atom(buf.data(), &index, atom) < 0) {
         return;
       }
@@ -626,7 +635,7 @@ int main(int argc, char *const argv[]) {
       }
       if (mtype == ERL_ATOM_EXT || mtype == ERL_ATOM_UTF8_EXT || mtype == ERL_SMALL_ATOM_EXT ||
           mtype == ERL_SMALL_ATOM_UTF8_EXT) {
-        char matom[256];
+        char matom[MAXATOMLEN_UTF8];
         if (ei_decode_atom(buf.data(), &index, matom) == 0) {
           if (std::strcmp(matom, "ok") == 0 || std::string(matom).find("ok") == 0) {
             // might be bare ok -- treat as OK
@@ -637,7 +646,7 @@ int main(int argc, char *const argv[]) {
         int tarity = 0;
         int idx2 = index;
         if (ei_decode_tuple_header(buf.data(), &idx2, &tarity) == 0 && tarity >= 1) {
-          char tag[64];
+          char tag[MAXATOMLEN_UTF8];
           if (ei_decode_atom(buf.data(), &idx2, tag) == 0) {
             if (std::strcmp(tag, "done") == 0 && tarity >= 2) {
               long code = 1;

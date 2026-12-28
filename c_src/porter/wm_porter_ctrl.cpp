@@ -58,7 +58,7 @@ std::string porter_ctrl_listen(int *listen_fd_out, const std::string &job_id, ui
   }
   unlink(path.c_str());
 
-  int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+  int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
   if (fd < 0) {
     swm_loge("porter ctrl socket: %s", std::strerror(errno));
     return "";
@@ -110,7 +110,7 @@ int porter_ctrl_accept(int listen_fd) {
   if (listen_fd < 0) {
     return -1;
   }
-  int cfd = accept(listen_fd, nullptr, nullptr);
+  int cfd = accept4(listen_fd, nullptr, nullptr, SOCK_CLOEXEC);
   if (cfd < 0) {
     if (errno != EAGAIN && errno != EWOULDBLOCK) {
       swm_loge("porter ctrl accept: %s", std::strerror(errno));
