@@ -1,7 +1,7 @@
 %% @doc User facing service HTTP handler.
 -module(wm_user_rest).
 
--export([init/2, submit_script_source/1]).
+-export([init/2, submit_script_source/1, classify_submit_body/1]).
 
 -include("../../lib/wm_entity.hrl").
 -include("../../lib/wm_log.hrl").
@@ -11,11 +11,13 @@
 -define(HTTP_CODE_UNAUTHORIZED, 401).
 -define(HTTP_CODE_FORBIDDEN, 403).
 -define(HTTP_CODE_NOT_FOUND, 404).
+-define(HTTP_CODE_PAYLOAD_TOO_LARGE, 413).
 -define(HTTP_CODE_INTERNAL_ERROR, 500).
 -define(JSON_ERR_UNAUTHORIZED, <<"{\"error\":\"unauthorized\"}">>).
 -define(JSON_ERR_FORBIDDEN, <<"{\"error\":\"forbidden\"}">>).
 -define(JSON_ERR_NOT_FOUND, <<"{\"error\":\"job not found\"}">>).
 -define(JSON_ERR_PATH_NOT_ALLOWED, <<"{\"error\":\"path query parameter is not allowed\"}">>).
+-define(JSON_ERR_PAYLOAD_TOO_LARGE, <<"{\"error\":\"payload too large\"}">>).
 -define(JOB_SUBMISSION_SCRIPT_SIZE_MAX, 16000000).
 -define(JOB_SUBMISSION_SCRIPT_WAIT_TIME, 15000).
 -define(JOB_ID_SIZE, 36).
@@ -495,11 +497,14 @@ submit_job(Req) ->
         body ->
             case cowboy_req:has_body(Req) of
                 true ->
-                    {ok, Data, _} =
-                        cowboy_req:read_body(Req,
-                                             #{length => ?JOB_SUBMISSION_SCRIPT_SIZE_MAX,
-                                               period => ?JOB_SUBMISSION_SCRIPT_WAIT_TIME}),
-                    do_submit_jobscript("", Data, CertBin, IpStr);
+                    case read_submit_body(Req) of
+                        {ok, Data} ->
+                            do_submit_jobscript("", Data, CertBin, IpStr);
+                        {error, payload_too_large} ->
+                            ?LOG_WARN("Rejecting job submit body larger than ~p bytes",
+                                      [?JOB_SUBMISSION_SCRIPT_SIZE_MAX]),
+                            {?JSON_ERR_PAYLOAD_TOO_LARGE, ?HTTP_CODE_PAYLOAD_TOO_LARGE}
+                    end;
                 false ->
                     ?LOG_DEBUG("No job script passed to the job submission HTTP request"),
                     {error, ?HTTP_CODE_BAD_REQUEST}
@@ -513,6 +518,20 @@ submit_script_source(undefined) ->
     body;
 submit_script_source(_Path) ->
     {error, bad_request}.
+
+%% cowboy returns {more, ...} when the body exceeds the length bound.
+-spec read_submit_body(map()) -> {ok, binary()} | {error, payload_too_large}.
+read_submit_body(Req) ->
+    classify_submit_body(cowboy_req:read_body(Req,
+                                              #{length => ?JOB_SUBMISSION_SCRIPT_SIZE_MAX,
+                                                period => ?JOB_SUBMISSION_SCRIPT_WAIT_TIME})).
+
+-spec classify_submit_body({ok, binary(), term()} | {more, binary(), term()}) ->
+                             {ok, binary()} | {error, payload_too_large}.
+classify_submit_body({ok, Data, _Req}) ->
+    {ok, Data};
+classify_submit_body({more, _Data, _Req}) ->
+    {error, payload_too_large}.
 
 -spec do_submit_jobscript(string(), binary(), binary(), string()) -> {string(), pos_integer()} | {error, pos_integer()}.
 do_submit_jobscript(JobScriptPath, <<"--", Boundary:32/binary, ?SUBMISSION_HEADER, Tail/bitstring>>, CertBin, IpStr) ->
