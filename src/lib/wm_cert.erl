@@ -1,7 +1,7 @@
 -module(wm_cert).
 
 -export([create/3, issue_node_cert/3, remove_user_identity/1, get_uid/1, profile/1, profile_from_der/1]).
--export([tls_crl_options/1, ensure_cluster_crl/1, cert_name_ok/1]).
+-export([tls_crl_options/1, crl_verify_fun/3, ensure_cluster_crl/1, cert_name_ok/1]).
 
 -include_lib("public_key/include/public_key.hrl").
 -include_lib("public_key/include/OTP-PUB-KEY.hrl").
@@ -111,16 +111,53 @@ profile(#'OTPCertificate'{} = Cert) ->
 -define(TLS_CHAIN_DEPTH, 3).
 
 %% @doc TLS options that bound chain depth and check the cluster CRL.
+%% OTP crl_check cannot be used: ssl_crl_hash_dir crashes on the subjectAltName
+%% DN attribute, and ssl_crl needs the grid root when only the cluster CA is trusted.
 -spec tls_crl_options(string()) -> [tuple()].
 tls_crl_options(CaFile) ->
     ClusterDir = filename:dirname(CaFile),
     _ = ensure_cluster_crl(ClusterDir),
-    HashDir = filename:join(ClusterDir, "crl_hash"),
-    [{depth, ?TLS_CHAIN_DEPTH},
-     {crl_check, peer},
-     {crl_cache, {ssl_crl_hash_dir, {internal, [{dir, HashDir}]}}}].
+    CrlFile = filename:join(ClusterDir, "crl.pem"),
+    [{depth, ?TLS_CHAIN_DEPTH}, {verify_fun, {fun ?MODULE:crl_verify_fun/3, {CaFile, CrlFile}}}].
 
-%% @doc Write cluster crl.pem and the hash-dir entry used by TLS.
+%% @doc ssl verify_fun that rejects peer certificates revoked by the cluster CRL.
+-spec crl_verify_fun(term(),
+                     {bad_cert, term()} | {extension, term()} | valid | valid_peer,
+                     {string(), string()}) ->
+                        {valid | unknown, term()} | {fail, term()}.
+crl_verify_fun(_Cert, {bad_cert, _} = Reason, _State) ->
+    {fail, Reason};
+crl_verify_fun(_Cert, {extension, _}, State) ->
+    {unknown, State};
+crl_verify_fun(_Cert, valid, State) ->
+    {valid, State};
+crl_verify_fun(Cert, valid_peer, {CaFile, CrlFile} = State) ->
+    case crl_status(Cert, CaFile, CrlFile) of
+        valid ->
+            {valid, State};
+        Reason ->
+            {fail, Reason}
+    end.
+
+-spec crl_status(term(), string(), string()) -> valid | {bad_cert, term()}.
+crl_status(Cert, CaFile, CrlFile) ->
+    try
+        {ok, CrlPem} = file:read_file(CrlFile),
+        [{'CertificateList', CrlDer, not_encrypted}] = public_key:pem_decode(CrlPem),
+        Crl = public_key:der_decode('CertificateList', CrlDer),
+        {ok, CaPem} = file:read_file(CaFile),
+        Cas = [public_key:pkix_decode_cert(Der, otp) || {'Certificate', Der, _} <- public_key:pem_decode(CaPem)],
+        [Ca | _] = [C || C <- Cas, public_key:pkix_is_issuer(Cert, C), public_key:pkix_crl_verify(CrlDer, C)],
+        IssuerFun = fun(_DP, _Crl, _Issuer, Trusted) -> {ok, Trusted, []} end,
+        public_key:pkix_crls_validate(Cert,
+                                      [{public_key:pkix_dist_point(Cert), {CrlDer, Crl}}],
+                                      [{issuer_fun, {IssuerFun, Ca}}, {undetermined_details, true}])
+    catch
+        _:_ ->
+            {bad_cert, {revocation_status_undetermined, no_valid_crl}}
+    end.
+
+%% @doc Write cluster crl.pem used by TLS.
 %% Regenerates when the cluster CA key is present. Job nodes reuse a shipped CRL.
 -spec ensure_cluster_crl(string()) -> ok | {error, term()}.
 ensure_cluster_crl(ClusterDir) ->
@@ -130,53 +167,24 @@ ensure_cluster_crl(ClusterDir) ->
     case filelib:is_regular(Key) andalso filelib:is_regular(Cnf) of
         true ->
             SecureDir = filename:dirname(ClusterDir),
-            case run_openssl(["ca", "-batch", "-config", Cnf, "-gencrl", "-crldays", "365", "-out", Crl],
+            %% Replace atomically so concurrent handshakes never read a partial CRL.
+            Tmp = Crl ++ "." ++ os:getpid() ++ "." ++ integer_to_list(erlang:unique_integer([positive])),
+            case run_openssl(["ca", "-batch", "-config", Cnf, "-gencrl", "-crldays", "365", "-out", Tmp],
                              [{"ROOTDIR", SecureDir}])
             of
                 ok ->
-                    install_crl_hash(ClusterDir, Crl);
+                    file:rename(Tmp, Crl);
                 {error, Reason} ->
+                    _ = file:delete(Tmp),
                     {error, Reason}
             end;
         false ->
             case filelib:is_regular(Crl) of
                 true ->
-                    install_crl_hash(ClusterDir, Crl);
+                    ok;
                 false ->
                     {error, crl_missing}
             end
-    end.
-
--spec install_crl_hash(string(), string()) -> ok | {error, term()}.
-install_crl_hash(ClusterDir, Crl) ->
-    HashDir = filename:join(ClusterDir, "crl_hash"),
-    ok = filelib:ensure_dir(filename:join(HashDir, "x")),
-    case openssl_crl_hash(Crl) of
-        {ok, Hash} ->
-            Dest = filename:join(HashDir, Hash ++ ".r0"),
-            case file:copy(Crl, Dest) of
-                {ok, _} ->
-                    ok;
-                {error, Reason} ->
-                    {error, Reason}
-            end;
-        {error, Reason} ->
-            {error, Reason}
-    end.
-
--spec openssl_crl_hash(string()) -> {ok, string()} | {error, term()}.
-openssl_crl_hash(Crl) ->
-    case openssl_output(["crl", "-in", Crl, "-noout", "-hash"], []) of
-        {ok, Out} ->
-            Hash = string:trim(Out),
-            case re:run(Hash, "^[0-9a-fA-F]+$", [{capture, none}]) of
-                match ->
-                    {ok, Hash};
-                nomatch ->
-                    {error, {bad_crl_hash, Hash}}
-            end;
-        {error, Reason} ->
-            {error, Reason}
     end.
 
 -spec run_openssl([string()], [{string(), string()}]) -> ok | {error, term()}.
@@ -251,8 +259,9 @@ create_cluster_ca(ClusterID, Name) ->
     create_rnd(SpoolDir, secure_dirname()),
     file:write_file(CnfFile, Request),
     create_req(SecureDir, ?OPENSSL, CnfFile, KeyFile, ReqFile),
-    sign_req(SecureDir, ?OPENSSL, RootCADir, "ca_cert", ReqFile, CertFile),
-    remove_rnd(SecureDir, secure_dirname()).
+    Result = sign_req(SecureDir, ?OPENSSL, RootCADir, "ca_cert", ReqFile, CertFile),
+    remove_rnd(SpoolDir, secure_dirname()),
+    Result.
 
 -spec create_node_cert(string(), string()) -> atom().
 create_node_cert(NodeID, CommonName) ->
@@ -270,8 +279,9 @@ create_node_cert(NodeID, CommonName) ->
     create_rnd(SecureDir, "node"),
     file:write_file(CnfFile, Request),
     create_req(SecureDir, ?OPENSSL, CnfFile, KeyFile, ReqFile),
-    sign_req(SecureDir, ?OPENSSL, CADir, "node_cert", ReqFile, CertFile, dns_sans(CommonName)),
-    remove_rnd(SecureDir, "node").
+    Result = sign_req(SecureDir, ?OPENSSL, CADir, "node_cert", ReqFile, CertFile, dns_sans(CommonName)),
+    remove_rnd(SecureDir, "node"),
+    Result.
 
 %% @doc Issue a node certificate into DestDir without replacing the local node identity.
 %% DestDir receives cert.pem and key.pem. Uses SWM_SPOOL and DN env vars; never reads stdin.
@@ -361,8 +371,9 @@ create_cert(SpoolDir, Name, ID, DirName) ->
     create_rnd(ParentDir, Name),
     file:write_file(CnfFile, Request),
     create_req(SecureDir, ?OPENSSL, CnfFile, KeyFile, ReqFile),
-    sign_req(SecureDir, ?OPENSSL, CADir, "user_cert", ReqFile, CertFile, dns_sans(Name)),
-    remove_rnd(ParentDir, KeysDir).
+    Result = sign_req(SecureDir, ?OPENSSL, CADir, "user_cert", ReqFile, CertFile, dns_sans(Name)),
+    remove_rnd(ParentDir, Name),
+    Result.
 
 -spec ask(string(), string()) -> string().
 ask(Name, DefaultEnv) ->
@@ -564,10 +575,12 @@ create_rnd(Root, Dir) ->
     To = filename:join([Root, Dir, "RAND"]),
     file:copy(From, To).
 
--spec remove_rnd(string(), string()) -> atom().
+%% RAND is optional; OpenSSL 3 usually does not write it.
+-spec remove_rnd(string(), string()) -> ok.
 remove_rnd(Root, Dir) ->
     File = filename:join([Root, Dir, "RAND"]),
-    file:delete(File).
+    _ = file:delete(File),
+    ok.
 
 -spec cmd(string(), [string()], list()) -> atom().
 cmd(ExeName, Args, Env) ->

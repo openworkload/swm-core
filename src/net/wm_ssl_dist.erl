@@ -7,6 +7,7 @@
 -include_lib("public_key/include/public_key.hrl").
 
 %% @doc ssl verify_fun MFA: reject non-node end-entity certs after CA path ok.
+%% State {CaFile, CrlFile} also checks the cluster CRL.
 -spec verify_fun(term(),
                  {bad_cert, term()} | {extension, term()} | valid | valid_peer,
                  term()) ->
@@ -19,6 +20,8 @@ verify_fun(_OtpCert, valid, State) ->
     {valid, State};
 verify_fun(OtpCert, valid_peer, State) ->
     case peer_is_node(OtpCert) of
+        true when is_tuple(State) ->
+            wm_cert:crl_verify_fun(OtpCert, valid_peer, State);
         true ->
             {valid, State};
         false ->
