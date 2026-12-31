@@ -9,6 +9,14 @@
 
 using namespace swm;
 
+static bool reject_oversized_ei_count(int count, int index) {
+  if (nested_ei_count_ok(count)) {
+    return false;
+  }
+  std::cerr << "EI element count " << count << " at " << index << " exceeds max " << kMaxNestedEiElements << std::endl;
+  return true;
+}
+
 int get_term_type(const char *buf, const int &index) {
   int term_size = 0;
   int term_type = 0;
@@ -135,6 +143,9 @@ int swm::ei_buffer_to_tuple_str_str(const char *buf, int &index, std::vector<Swm
   if (list_size == 0) {
     return 0;
   }
+  if (reject_oversized_ei_count(list_size, index)) {
+    return -1;
+  }
   array.resize(list_size);
 
   for (auto &ss : array) {
@@ -163,6 +174,9 @@ int swm::ei_buffer_to_tuple_atom_str(const char *buf, int &index, std::vector<Sw
   if (list_size == 0) {
     return 0;
   }
+  if (reject_oversized_ei_count(list_size, index)) {
+    return -1;
+  }
   array.resize(list_size);
 
   for (auto &ss : array) {
@@ -190,6 +204,9 @@ int swm::ei_buffer_to_tuple_atom_buff(const char *buf, int &index, std::vector<S
   }
   if (list_size == 0) {
     return 0;
+  }
+  if (reject_oversized_ei_count(list_size, index)) {
+    return -1;
   }
   array.resize(list_size);
 
@@ -263,6 +280,9 @@ int swm::ei_buffer_to_atom(const char *buf, int &index, std::vector<std::string>
   if (list_size == 0) {
     return 0;
   }
+  if (reject_oversized_ei_count(list_size, index)) {
+    return -1;
+  }
   array.resize(list_size);
 
   for (auto &a : array) {
@@ -294,6 +314,9 @@ int swm::ei_buffer_to_str(const char *buf, int &index, std::vector<std::string> 
   }
   if (list_size == 0) {
     return 0;
+  }
+  if (reject_oversized_ei_count(list_size, index)) {
+    return -1;
   }
   array.resize(list_size);
 
@@ -391,6 +414,9 @@ int swm::ei_buffer_to_uint64_t(const char *buf, int &index, std::vector<uint64_t
       std::cerr << "Invalid string size at " << index << std::endl;
       return -1;
     }
+    if (reject_oversized_ei_count(term_size, index)) {
+      return -1;
+    }
     array.resize(static_cast<size_t>(term_size));
     std::unique_ptr<char[]> tmp(new (std::nothrow) char[term_size + 1]);
     if (!tmp) {
@@ -420,6 +446,9 @@ int swm::ei_buffer_to_uint64_t(const char *buf, int &index, std::vector<uint64_t
   if (list_size == 0) {
     return 0;
   }
+  if (reject_oversized_ei_count(list_size, index)) {
+    return -1;
+  }
 
   array.resize(list_size);
 
@@ -448,6 +477,9 @@ int swm::ei_buffer_to_int64_t(const char *buf, int &index, std::vector<int64_t> 
   }
   if (list_size == 0) {
     return 0;
+  }
+  if (reject_oversized_ei_count(list_size, index)) {
+    return -1;
   }
   array.resize(list_size);
 
@@ -490,6 +522,9 @@ int swm::ei_buffer_to_double(const char *buf, int &index, std::vector<double> &a
   if (list_size == 0) {
     return 0;
   }
+  if (reject_oversized_ei_count(list_size, index)) {
+    return -1;
+  }
   array.resize(list_size);
 
   for (auto &d : array) {
@@ -507,6 +542,9 @@ int swm::ei_buffer_to_map(const char *buf, int &index, std::map<std::string, std
   int map_size = 0;
   if (ei_decode_map_header(buf, &index, &map_size)) {
     std::cerr << "Could not decode map at pos " << index << std::endl;
+    return -1;
+  }
+  if (reject_oversized_ei_count(map_size, index)) {
     return -1;
   }
 
@@ -573,6 +611,9 @@ int swm::ei_buffer_to_map(const char *buf, int &index, std::vector<std::map<std:
   }
   if (list_size == 0) {
     return 0;
+  }
+  if (reject_oversized_ei_count(list_size, index)) {
+    return -1;
   }
   array.resize(list_size);
 

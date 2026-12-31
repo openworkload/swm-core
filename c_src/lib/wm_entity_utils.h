@@ -16,6 +16,13 @@ std::ostream &operator<<(std::ostream &out, const std::map<std::string, std::str
 
 namespace swm {
 
+// Nested EI lists and maps inside entities share this element cap.
+constexpr int kMaxNestedEiElements = 1000000;
+
+inline bool nested_ei_count_ok(int count) {
+  return count >= 0 && count <= kMaxNestedEiElements;
+}
+
 typedef std::pair<std::string, ei_x_buff> SwmTupleAtomBuff;
 typedef std::pair<std::string, uint64_t> SwmTupleAtomUint64;
 typedef std::pair<std::string, std::string> SwmTupleStrStr;

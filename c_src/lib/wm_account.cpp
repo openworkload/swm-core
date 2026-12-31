@@ -166,6 +166,10 @@ int swm::ei_buffer_to_account(const char *buf, int &index, std::vector<SwmAccoun
   if (list_size == 0) {
     return 0;
   }
+  if (!nested_ei_count_ok(list_size)) {
+    std::cerr << "EI list size " << list_size << " exceeds max " << kMaxNestedEiElements << std::endl;
+    return -1;
+  }
 
   array.reserve(list_size);
   for (int i = 0; i < list_size; ++i) {
