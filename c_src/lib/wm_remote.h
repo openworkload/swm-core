@@ -48,9 +48,9 @@ class SwmRemote : public SwmEntity {
   std::string kind;
   std::string location;
   std::string server;
-  uint64_t port;
+  uint64_t port = 0;
   std::map<std::string, std::string> runtime;
-  uint64_t revision;
+  uint64_t revision = 0;
 };
 
 int ei_buffer_to_remote(const char *, int &, std::vector<SwmRemote> &);

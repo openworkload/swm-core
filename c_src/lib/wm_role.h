@@ -28,11 +28,11 @@ class SwmRole : public SwmEntity {
   uint64_t get_revision() const;
 
  private:
-  uint64_t id;
+  uint64_t id = 0;
   std::string name;
   std::vector<uint64_t> services;
   std::string comment;
-  uint64_t revision;
+  uint64_t revision = 0;
 };
 
 int ei_buffer_to_role(const char *, int &, std::vector<SwmRole> &);

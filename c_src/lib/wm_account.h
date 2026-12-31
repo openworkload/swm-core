@@ -38,7 +38,7 @@ class SwmAccount : public SwmEntity {
   std::vector<std::string> users;
   std::vector<std::string> admins;
   std::string comment;
-  uint64_t revision;
+  uint64_t revision = 0;
 };
 
 int ei_buffer_to_account(const char *, int &, std::vector<SwmAccount> &);

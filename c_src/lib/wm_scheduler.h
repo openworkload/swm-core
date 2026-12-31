@@ -43,18 +43,18 @@ class SwmScheduler : public SwmEntity {
   uint64_t get_revision() const;
 
  private:
-  uint64_t id;
+  uint64_t id = 0;
   std::string name;
   std::string state;
   std::string start_time;
   std::string stop_time;
-  uint64_t run_interval;
+  uint64_t run_interval = 0;
   SwmExecutable path;
   std::string family;
   std::string version;
-  uint64_t cu;
+  uint64_t cu = 0;
   std::string comment;
-  uint64_t revision;
+  uint64_t revision = 0;
 };
 
 int ei_buffer_to_scheduler(const char *, int &, std::vector<SwmScheduler> &);

@@ -37,10 +37,10 @@ class SwmSchedulerResult : public SwmEntity {
   std::vector<SwmTimetable> timetable;
   std::vector<SwmMetric> metrics;
   std::string request_id;
-  uint64_t status;
-  double astro_time;
-  double idle_time;
-  double work_time;
+  uint64_t status = 0;
+  double astro_time = 0.0;
+  double idle_time = 0.0;
+  double work_time = 0.0;
 };
 
 int ei_buffer_to_scheduler_result(const char *, int &, std::vector<SwmSchedulerResult> &);

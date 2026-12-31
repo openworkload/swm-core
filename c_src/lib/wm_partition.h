@@ -64,8 +64,8 @@ class SwmPartition : public SwmEntity {
   std::vector<std::string> nodes;
   std::vector<std::string> partitions;
   std::vector<std::string> hooks;
-  uint64_t scheduler;
-  uint64_t jobs_per_node;
+  uint64_t scheduler = 0;
+  uint64_t jobs_per_node = 0;
   std::vector<SwmResource> resources;
   std::vector<SwmTupleAtomBuff> properties;
   std::string subdivision;
@@ -75,7 +75,7 @@ class SwmPartition : public SwmEntity {
   std::string external_id;
   std::map<std::string, std::string> addresses;
   std::string comment;
-  uint64_t revision;
+  uint64_t revision = 0;
 };
 
 int ei_buffer_to_partition(const char *, int &, std::vector<SwmPartition> &);

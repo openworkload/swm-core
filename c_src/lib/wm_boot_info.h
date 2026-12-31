@@ -27,9 +27,9 @@ class SwmBootInfo : public SwmEntity {
 
  private:
   std::string node_host;
-  uint64_t node_port;
+  uint64_t node_port = 0;
   std::string parent_host;
-  uint64_t parent_port;
+  uint64_t parent_port = 0;
 };
 
 int ei_buffer_to_boot_info(const char *, int &, std::vector<SwmBootInfo> &);

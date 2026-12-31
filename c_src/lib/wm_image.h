@@ -43,14 +43,14 @@ class SwmImage : public SwmEntity {
   std::string name;
   std::string id;
   std::vector<std::string> tags;
-  uint64_t size;
+  uint64_t size = 0;
   std::string kind;
   std::string status;
   std::string remote_id;
   std::string created;
   std::string updated;
   std::string comment;
-  uint64_t revision;
+  uint64_t revision = 0;
 };
 
 int ei_buffer_to_image(const char *, int &, std::vector<SwmImage> &);

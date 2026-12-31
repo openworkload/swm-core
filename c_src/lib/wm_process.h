@@ -28,10 +28,10 @@ class SwmProcess : public SwmEntity {
   std::string get_comment() const;
 
  private:
-  int64_t pid;
+  int64_t pid = 0;
   std::string state;
-  int64_t exitcode;
-  int64_t signal;
+  int64_t exitcode = 0;
+  int64_t signal = 0;
   std::string comment;
 };
 

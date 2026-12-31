@@ -25,8 +25,8 @@ class SwmMetric : public SwmEntity {
 
  private:
   std::string name;
-  uint64_t value_integer;
-  double value_float64;
+  uint64_t value_integer = 0;
+  double value_float64 = 0.0;
 };
 
 int ei_buffer_to_metric(const char *, int &, std::vector<SwmMetric> &);

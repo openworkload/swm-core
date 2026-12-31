@@ -32,7 +32,7 @@ class SwmExecutable : public SwmEntity {
   std::string path;
   std::string user;
   std::string comment;
-  uint64_t revision;
+  uint64_t revision = 0;
 };
 
 int ei_buffer_to_executable(const char *, int &, std::vector<SwmExecutable> &);

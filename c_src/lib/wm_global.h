@@ -29,7 +29,7 @@ class SwmGlobal : public SwmEntity {
   std::string name;
   std::string value;
   std::string comment;
-  uint64_t revision;
+  uint64_t revision = 0;
 };
 
 int ei_buffer_to_global(const char *, int &, std::vector<SwmGlobal> &);

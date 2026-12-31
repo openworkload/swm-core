@@ -24,7 +24,7 @@ class SwmTimetable : public SwmEntity {
   std::vector<std::string> get_job_nodes() const;
 
  private:
-  uint64_t start_time;
+  uint64_t start_time = 0;
   std::string job_id;
   std::vector<std::string> job_nodes;
 };

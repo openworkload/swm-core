@@ -112,7 +112,7 @@ class SwmJob : public SwmEntity {
   std::string start_time;
   std::string submit_time;
   std::string end_time;
-  uint64_t duration;
+  uint64_t duration = 0;
   std::string job_stdin;
   std::string job_stdout;
   std::string job_stderr;
@@ -134,13 +134,13 @@ class SwmJob : public SwmEntity {
   std::string keep_resources;
   std::string checkpoint;
   std::string checkpoint_dir;
-  uint64_t checkpoint_interval;
+  uint64_t checkpoint_interval = 0;
   std::string last_checkpoint_time;
-  uint64_t exitcode;
-  uint64_t signal;
-  uint64_t priority;
+  uint64_t exitcode = 0;
+  uint64_t signal = 0;
+  uint64_t priority = 0;
   std::string comment;
-  uint64_t revision;
+  uint64_t revision = 0;
 };
 
 int ei_buffer_to_job(const char *, int &, std::vector<SwmJob> &);

@@ -67,7 +67,12 @@
         (type_str, to_defines) = transform(k["type"])
         defines.extend(to_defines)
       need_setters.append((z, type_str))
-      props.append("  " + cxx_type(type_str) + " " + z + ";")
+      scalar_init = ""
+      if type_str in ("uint64_t", "std::uint64_t", "int64_t", "std::int64_t"):
+        scalar_init = " = 0"
+      elif type_str == "double":
+        scalar_init = " = 0.0"
+      props.append("  " + cxx_type(type_str) + " " + z + scalar_init + ";")
 
     # Unique entity includes, sorted for stable diffs and clang-format SortIncludes.
     unique_defines = sorted(set(defines))

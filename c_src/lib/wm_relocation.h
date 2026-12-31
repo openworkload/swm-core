@@ -26,7 +26,7 @@ class SwmRelocation : public SwmEntity {
   std::string get_canceled() const;
 
  private:
-  std::uint64_t id;
+  std::uint64_t id = 0;
   std::string job_id;
   std::string template_node_id;
   std::string canceled;

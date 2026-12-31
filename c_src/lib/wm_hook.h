@@ -39,7 +39,7 @@ class SwmHook : public SwmEntity {
   std::string state;
   SwmExecutable executable;
   std::string comment;
-  uint64_t revision;
+  uint64_t revision = 0;
 };
 
 int ei_buffer_to_hook(const char *, int &, std::vector<SwmHook> &);

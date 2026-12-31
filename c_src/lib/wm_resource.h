@@ -34,11 +34,11 @@ class SwmResource : public SwmEntity {
 
  private:
   std::string name;
-  uint64_t count;
+  uint64_t count = 0;
   std::vector<std::string> hooks;
   std::vector<SwmTupleAtomBuff> properties;
   std::map<std::string, std::string> prices;
-  uint64_t usage_time;
+  uint64_t usage_time = 0;
   std::vector<SwmResource> resources;
 };
 

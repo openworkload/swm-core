@@ -40,7 +40,7 @@ class SwmQueue : public SwmEntity {
   uint64_t get_revision() const;
 
  private:
-  uint64_t id;
+  uint64_t id = 0;
   std::string name;
   std::string state;
   std::vector<std::string> jobs;
@@ -48,9 +48,9 @@ class SwmQueue : public SwmEntity {
   std::vector<std::string> users;
   std::vector<std::string> admins;
   std::vector<std::string> hooks;
-  int64_t priority;
+  int64_t priority = 0;
   std::string comment;
-  uint64_t revision;
+  uint64_t revision = 0;
 };
 
 int ei_buffer_to_queue(const char *, int &, std::vector<SwmQueue> &);

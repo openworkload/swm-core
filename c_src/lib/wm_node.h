@@ -58,7 +58,7 @@ class SwmNode : public SwmEntity {
   std::string id;
   std::string name;
   std::string host;
-  uint64_t api_port;
+  uint64_t api_port = 0;
   std::string parent;
   std::string state_power;
   std::string state_alloc;
@@ -72,7 +72,7 @@ class SwmNode : public SwmEntity {
   std::string is_template;
   std::string gateway;
   std::map<std::string, std::string> prices;
-  uint64_t revision;
+  uint64_t revision = 0;
 };
 
 int ei_buffer_to_node(const char *, int &, std::vector<SwmNode> &);

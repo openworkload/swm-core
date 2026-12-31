@@ -47,11 +47,11 @@ class SwmCluster : public SwmEntity {
   std::string manager;
   std::vector<std::string> partitions;
   std::vector<std::string> hooks;
-  uint64_t scheduler;
+  uint64_t scheduler = 0;
   std::vector<SwmResource> resources;
   std::vector<SwmTupleAtomBuff> properties;
   std::string comment;
-  uint64_t revision;
+  uint64_t revision = 0;
 };
 
 int ei_buffer_to_cluster(const char *, int &, std::vector<SwmCluster> &);

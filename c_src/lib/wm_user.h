@@ -33,9 +33,9 @@ class SwmUser : public SwmEntity {
   std::string id;
   std::string name;
   std::string acl;
-  int64_t priority;
+  int64_t priority = 0;
   std::string comment;
-  uint64_t revision;
+  uint64_t revision = 0;
 };
 
 int ei_buffer_to_user(const char *, int &, std::vector<SwmUser> &);
