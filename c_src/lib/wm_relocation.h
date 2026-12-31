@@ -8,7 +8,7 @@
 
 namespace swm {
 
-class SwmRelocation : SwmEntity {
+class SwmRelocation : public SwmEntity {
  public:
   SwmRelocation();
   SwmRelocation(const char *, int &);

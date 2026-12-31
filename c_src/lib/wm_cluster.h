@@ -9,7 +9,7 @@
 
 namespace swm {
 
-class SwmCluster : SwmEntity {
+class SwmCluster : public SwmEntity {
  public:
   SwmCluster();
   SwmCluster(const char *, int &);

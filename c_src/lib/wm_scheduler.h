@@ -9,7 +9,7 @@
 
 namespace swm {
 
-class SwmScheduler : SwmEntity {
+class SwmScheduler : public SwmEntity {
  public:
   SwmScheduler();
   SwmScheduler(const char *, int &);

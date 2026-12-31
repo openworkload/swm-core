@@ -9,7 +9,7 @@
 
 namespace swm {
 
-class SwmGrid : SwmEntity {
+class SwmGrid : public SwmEntity {
  public:
   SwmGrid();
   SwmGrid(const char *, int &);

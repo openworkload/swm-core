@@ -9,7 +9,7 @@
 
 namespace swm {
 
-class SwmResource : SwmEntity {
+class SwmResource : public SwmEntity {
  public:
   SwmResource();
   SwmResource(const char *, int &);

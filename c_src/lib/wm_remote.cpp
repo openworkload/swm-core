@@ -11,6 +11,7 @@ SwmRemote::SwmRemote() {}
 SwmRemote::SwmRemote(const char *buf, int &index) {
   if (!buf) {
     std::cerr << "Could not convert ei buffer into SwmRemote: null" << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -19,6 +20,7 @@ SwmRemote::SwmRemote(const char *buf, int &index) {
     std::cerr << "Could not decode SwmRemote header from ei buffer: ";
     ei_print_term(stdout, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -26,6 +28,7 @@ SwmRemote::SwmRemote(const char *buf, int &index) {
     std::cerr << "Could not skip SwmRemote term first atom: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -33,6 +36,7 @@ SwmRemote::SwmRemote(const char *buf, int &index) {
     std::cerr << "Could not init remote::id at pos 2: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -40,6 +44,7 @@ SwmRemote::SwmRemote(const char *buf, int &index) {
     std::cerr << "Could not init remote::account_id at pos 3: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -47,6 +52,7 @@ SwmRemote::SwmRemote(const char *buf, int &index) {
     std::cerr << "Could not init remote::default_image_id at pos 4: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -54,6 +60,7 @@ SwmRemote::SwmRemote(const char *buf, int &index) {
     std::cerr << "Could not init remote::default_flavor_id at pos 5: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -61,6 +68,7 @@ SwmRemote::SwmRemote(const char *buf, int &index) {
     std::cerr << "Could not init remote::name at pos 6: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -68,6 +76,7 @@ SwmRemote::SwmRemote(const char *buf, int &index) {
     std::cerr << "Could not init remote::kind at pos 7: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -75,6 +84,7 @@ SwmRemote::SwmRemote(const char *buf, int &index) {
     std::cerr << "Could not init remote::location at pos 8: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -82,6 +92,7 @@ SwmRemote::SwmRemote(const char *buf, int &index) {
     std::cerr << "Could not init remote::server at pos 9: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -89,6 +100,7 @@ SwmRemote::SwmRemote(const char *buf, int &index) {
     std::cerr << "Could not init remote::port at pos 10: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -96,6 +108,7 @@ SwmRemote::SwmRemote(const char *buf, int &index) {
     std::cerr << "Could not init remote::runtime at pos 11: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -103,6 +116,7 @@ SwmRemote::SwmRemote(const char *buf, int &index) {
     std::cerr << "Could not init remote::revision at pos 12: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 }
@@ -230,19 +244,27 @@ int swm::ei_buffer_to_remote(const char *buf, int &index, std::vector<SwmRemote>
       case ERL_SMALL_TUPLE_EXT:
       case ERL_LARGE_TUPLE_EXT:
         array.emplace_back(buf, index);
+        if (!array.back().decode_ok()) {
+          std::cerr << "Could not decode list element at position " << i << std::endl;
+          return -1;
+        }
         break;
       default:
         std::cerr << "List element (at position " << i << ") is not a tuple" << std::endl;
+        return -1;
     }
   }
-  ei_skip_term(buf, &index);  // last element of a list is empty list
+  if (ei_skip_term(buf, &index) < 0) {  // last element of a list is empty list
+    std::cerr << "Could not skip list tail" << std::endl;
+    return -1;
+  }
 
   return 0;
 }
 
 int swm::ei_buffer_to_remote(const char *buf, int &index, SwmRemote &obj) {
   obj = SwmRemote(buf, index);
-  return 0;
+  return obj.decode_ok() ? 0 : -1;
 }
 
 void SwmRemote::print(const std::string &prefix, const char separator) const {

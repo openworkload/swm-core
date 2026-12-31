@@ -9,7 +9,7 @@
 
 namespace swm {
 
-class SwmHook : SwmEntity {
+class SwmHook : public SwmEntity {
  public:
   SwmHook();
   SwmHook(const char *, int &);

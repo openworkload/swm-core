@@ -78,7 +78,7 @@
     cog.outl("namespace swm {")
     cog.outl()
 
-    cog.outl("class %s : SwmEntity {" % ClassName)
+    cog.outl("class %s : public SwmEntity {" % ClassName)
     cog.outl(" public:")
     out_init_ctor(x,y)
     cog.outl("")

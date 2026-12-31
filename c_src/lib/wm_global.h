@@ -8,7 +8,7 @@
 
 namespace swm {
 
-class SwmGlobal : SwmEntity {
+class SwmGlobal : public SwmEntity {
  public:
   SwmGlobal();
   SwmGlobal(const char *, int &);

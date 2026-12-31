@@ -131,10 +131,18 @@ int swm::parse_data(byte *buf[], SwmProcInfo &info) {
     switch (i) {
       case SWM_DATA_TYPE_JOBS: {
         info.job = SwmJob(buf[i], index);
+        if (!info.job.decode_ok()) {
+          std::cerr << "Could not decode job entity" << std::endl;
+          return -1;
+        }
         break;
       };
       case SWM_DATA_TYPE_USERS: {
         info.user = SwmUser(buf[i], index);
+        if (!info.user.decode_ok()) {
+          std::cerr << "Could not decode user entity" << std::endl;
+          return -1;
+        }
         break;
       };
       default: {

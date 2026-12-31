@@ -9,7 +9,7 @@
 
 namespace swm {
 
-class SwmPartition : SwmEntity {
+class SwmPartition : public SwmEntity {
  public:
   SwmPartition();
   SwmPartition(const char *, int &);

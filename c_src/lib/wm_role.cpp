@@ -11,6 +11,7 @@ SwmRole::SwmRole() {}
 SwmRole::SwmRole(const char *buf, int &index) {
   if (!buf) {
     std::cerr << "Could not convert ei buffer into SwmRole: null" << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -19,6 +20,7 @@ SwmRole::SwmRole(const char *buf, int &index) {
     std::cerr << "Could not decode SwmRole header from ei buffer: ";
     ei_print_term(stdout, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -26,6 +28,7 @@ SwmRole::SwmRole(const char *buf, int &index) {
     std::cerr << "Could not skip SwmRole term first atom: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -33,6 +36,7 @@ SwmRole::SwmRole(const char *buf, int &index) {
     std::cerr << "Could not init role::id at pos 2: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -40,6 +44,7 @@ SwmRole::SwmRole(const char *buf, int &index) {
     std::cerr << "Could not init role::name at pos 3: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -47,6 +52,7 @@ SwmRole::SwmRole(const char *buf, int &index) {
     std::cerr << "Could not init role::services at pos 4: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -54,6 +60,7 @@ SwmRole::SwmRole(const char *buf, int &index) {
     std::cerr << "Could not init role::comment at pos 5: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -61,6 +68,7 @@ SwmRole::SwmRole(const char *buf, int &index) {
     std::cerr << "Could not init role::revision at pos 6: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 }
@@ -140,19 +148,27 @@ int swm::ei_buffer_to_role(const char *buf, int &index, std::vector<SwmRole> &ar
       case ERL_SMALL_TUPLE_EXT:
       case ERL_LARGE_TUPLE_EXT:
         array.emplace_back(buf, index);
+        if (!array.back().decode_ok()) {
+          std::cerr << "Could not decode list element at position " << i << std::endl;
+          return -1;
+        }
         break;
       default:
         std::cerr << "List element (at position " << i << ") is not a tuple" << std::endl;
+        return -1;
     }
   }
-  ei_skip_term(buf, &index);  // last element of a list is empty list
+  if (ei_skip_term(buf, &index) < 0) {  // last element of a list is empty list
+    std::cerr << "Could not skip list tail" << std::endl;
+    return -1;
+  }
 
   return 0;
 }
 
 int swm::ei_buffer_to_role(const char *buf, int &index, SwmRole &obj) {
   obj = SwmRole(buf, index);
-  return 0;
+  return obj.decode_ok() ? 0 : -1;
 }
 
 void SwmRole::print(const std::string &prefix, const char separator) const {

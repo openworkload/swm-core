@@ -11,6 +11,7 @@ SwmBootInfo::SwmBootInfo() {}
 SwmBootInfo::SwmBootInfo(const char *buf, int &index) {
   if (!buf) {
     std::cerr << "Could not convert ei buffer into SwmBootInfo: null" << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -19,6 +20,7 @@ SwmBootInfo::SwmBootInfo(const char *buf, int &index) {
     std::cerr << "Could not decode SwmBootInfo header from ei buffer: ";
     ei_print_term(stdout, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -26,6 +28,7 @@ SwmBootInfo::SwmBootInfo(const char *buf, int &index) {
     std::cerr << "Could not skip SwmBootInfo term first atom: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -33,6 +36,7 @@ SwmBootInfo::SwmBootInfo(const char *buf, int &index) {
     std::cerr << "Could not init boot_info::node_host at pos 2: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -40,6 +44,7 @@ SwmBootInfo::SwmBootInfo(const char *buf, int &index) {
     std::cerr << "Could not init boot_info::node_port at pos 3: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -47,6 +52,7 @@ SwmBootInfo::SwmBootInfo(const char *buf, int &index) {
     std::cerr << "Could not init boot_info::parent_host at pos 4: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -54,6 +60,7 @@ SwmBootInfo::SwmBootInfo(const char *buf, int &index) {
     std::cerr << "Could not init boot_info::parent_port at pos 5: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 }
@@ -125,19 +132,27 @@ int swm::ei_buffer_to_boot_info(const char *buf, int &index, std::vector<SwmBoot
       case ERL_SMALL_TUPLE_EXT:
       case ERL_LARGE_TUPLE_EXT:
         array.emplace_back(buf, index);
+        if (!array.back().decode_ok()) {
+          std::cerr << "Could not decode list element at position " << i << std::endl;
+          return -1;
+        }
         break;
       default:
         std::cerr << "List element (at position " << i << ") is not a tuple" << std::endl;
+        return -1;
     }
   }
-  ei_skip_term(buf, &index);  // last element of a list is empty list
+  if (ei_skip_term(buf, &index) < 0) {  // last element of a list is empty list
+    std::cerr << "Could not skip list tail" << std::endl;
+    return -1;
+  }
 
   return 0;
 }
 
 int swm::ei_buffer_to_boot_info(const char *buf, int &index, SwmBootInfo &obj) {
   obj = SwmBootInfo(buf, index);
-  return 0;
+  return obj.decode_ok() ? 0 : -1;
 }
 
 void SwmBootInfo::print(const std::string &prefix, const char separator) const {

@@ -17,7 +17,7 @@
 
 namespace swm {
 
-class SwmJob : SwmEntity {
+class SwmJob : public SwmEntity {
  public:
   SwmJob();
   SwmJob(const char *, int &);

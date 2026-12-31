@@ -8,7 +8,7 @@
 
 namespace swm {
 
-class SwmExecutable : SwmEntity {
+class SwmExecutable : public SwmEntity {
  public:
   SwmExecutable();
   SwmExecutable(const char *, int &);

@@ -8,7 +8,7 @@
 
 namespace swm {
 
-class SwmQueue : SwmEntity {
+class SwmQueue : public SwmEntity {
  public:
   SwmQueue();
   SwmQueue(const char *, int &);

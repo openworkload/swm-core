@@ -8,7 +8,7 @@
 
 namespace swm {
 
-class SwmRemote : SwmEntity {
+class SwmRemote : public SwmEntity {
  public:
   SwmRemote();
   SwmRemote(const char *, int &);

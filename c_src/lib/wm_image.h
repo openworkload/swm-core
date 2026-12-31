@@ -8,7 +8,7 @@
 
 namespace swm {
 
-class SwmImage : SwmEntity {
+class SwmImage : public SwmEntity {
  public:
   SwmImage();
   SwmImage(const char *, int &);

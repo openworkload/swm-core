@@ -8,7 +8,7 @@
 
 namespace swm {
 
-class SwmProcess : SwmEntity {
+class SwmProcess : public SwmEntity {
  public:
   SwmProcess();
   SwmProcess(const char *, int &);

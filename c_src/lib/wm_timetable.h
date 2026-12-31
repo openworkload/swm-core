@@ -8,7 +8,7 @@
 
 namespace swm {
 
-class SwmTimetable : SwmEntity {
+class SwmTimetable : public SwmEntity {
  public:
   SwmTimetable();
   SwmTimetable(const char *, int &);

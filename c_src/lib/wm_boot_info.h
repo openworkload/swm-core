@@ -8,7 +8,7 @@
 
 namespace swm {
 
-class SwmBootInfo : SwmEntity {
+class SwmBootInfo : public SwmEntity {
  public:
   SwmBootInfo();
   SwmBootInfo(const char *, int &);

@@ -8,7 +8,7 @@
 
 namespace swm {
 
-class SwmRole : SwmEntity {
+class SwmRole : public SwmEntity {
  public:
   SwmRole();
   SwmRole(const char *, int &);

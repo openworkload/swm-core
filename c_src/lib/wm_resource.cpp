@@ -11,6 +11,7 @@ SwmResource::SwmResource() {}
 SwmResource::SwmResource(const char *buf, int &index) {
   if (!buf) {
     std::cerr << "Could not convert ei buffer into SwmResource: null" << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -19,6 +20,7 @@ SwmResource::SwmResource(const char *buf, int &index) {
     std::cerr << "Could not decode SwmResource header from ei buffer: ";
     ei_print_term(stdout, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -26,6 +28,7 @@ SwmResource::SwmResource(const char *buf, int &index) {
     std::cerr << "Could not skip SwmResource term first atom: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -33,6 +36,7 @@ SwmResource::SwmResource(const char *buf, int &index) {
     std::cerr << "Could not init resource::name at pos 2: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -40,6 +44,7 @@ SwmResource::SwmResource(const char *buf, int &index) {
     std::cerr << "Could not init resource::count at pos 3: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -47,6 +52,7 @@ SwmResource::SwmResource(const char *buf, int &index) {
     std::cerr << "Could not init resource::hooks at pos 4: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -54,6 +60,7 @@ SwmResource::SwmResource(const char *buf, int &index) {
     std::cerr << "Could not init resource::properties at pos 5: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -61,6 +68,7 @@ SwmResource::SwmResource(const char *buf, int &index) {
     std::cerr << "Could not init resource::prices at pos 6: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -68,6 +76,7 @@ SwmResource::SwmResource(const char *buf, int &index) {
     std::cerr << "Could not init resource::usage_time at pos 7: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 
@@ -75,6 +84,7 @@ SwmResource::SwmResource(const char *buf, int &index) {
     std::cerr << "Could not init resource::resources at pos 8: ";
     ei_print_term(stderr, buf, &index);
     std::cerr << std::endl;
+    mark_decode_failed();
     return;
   }
 }
@@ -170,19 +180,27 @@ int swm::ei_buffer_to_resource(const char *buf, int &index, std::vector<SwmResou
       case ERL_SMALL_TUPLE_EXT:
       case ERL_LARGE_TUPLE_EXT:
         array.emplace_back(buf, index);
+        if (!array.back().decode_ok()) {
+          std::cerr << "Could not decode list element at position " << i << std::endl;
+          return -1;
+        }
         break;
       default:
         std::cerr << "List element (at position " << i << ") is not a tuple" << std::endl;
+        return -1;
     }
   }
-  ei_skip_term(buf, &index);  // last element of a list is empty list
+  if (ei_skip_term(buf, &index) < 0) {  // last element of a list is empty list
+    std::cerr << "Could not skip list tail" << std::endl;
+    return -1;
+  }
 
   return 0;
 }
 
 int swm::ei_buffer_to_resource(const char *buf, int &index, SwmResource &obj) {
   obj = SwmResource(buf, index);
-  return 0;
+  return obj.decode_ok() ? 0 : -1;
 }
 
 void SwmResource::print(const std::string &prefix, const char separator) const {

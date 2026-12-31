@@ -8,7 +8,7 @@
 
 namespace swm {
 
-class SwmMetric : SwmEntity {
+class SwmMetric : public SwmEntity {
  public:
   SwmMetric();
   SwmMetric(const char *, int &);
