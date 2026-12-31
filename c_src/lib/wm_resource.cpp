@@ -170,6 +170,15 @@ int swm::ei_buffer_to_resource(const char *buf, int &index, std::vector<SwmResou
     std::cerr << "EI list size " << list_size << " exceeds max " << kMaxNestedEiElements << std::endl;
     return -1;
   }
+  static thread_local int resource_decode_depth = 0;
+  if (resource_decode_depth >= kMaxResourceDecodeDepth) {
+    std::cerr << "Resource nesting exceeds max depth " << kMaxResourceDecodeDepth << std::endl;
+    return -1;
+  }
+  struct ResourceDepthGuard {
+    ResourceDepthGuard() { ++resource_decode_depth; }
+    ~ResourceDepthGuard() { --resource_decode_depth; }
+  } depth_guard;
 
   array.reserve(list_size);
   for (int i = 0; i < list_size; ++i) {

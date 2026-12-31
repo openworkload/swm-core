@@ -19,6 +19,9 @@ namespace swm {
 // Nested EI lists and maps inside entities share this element cap.
 constexpr int kMaxNestedEiElements = 1000000;
 
+// Nested resource lists recurse through the resource decoder.
+constexpr int kMaxResourceDecodeDepth = 32;
+
 inline bool nested_ei_count_ok(int count) {
   return count >= 0 && count <= kMaxNestedEiElements;
 }
